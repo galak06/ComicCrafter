@@ -171,6 +171,6 @@ def framing_block(cast: Dict, panel: Dict, requirements: Optional[Sequence[Dict]
     """Framing, orientation and the single-image rule: the opening lines of a panel prompt, repeated on redraw."""
     scene = panel.get("scene", "")
     if requirements is None:
-        requirements = scene_requirements(scene, panel.get("requirements", []))
+        requirements = scene_requirements(scene, panel.get("requirements", []), panel.get("characters") or ())
     crop = shot_framing(scene, requirements)
     return (crop + "\n" if crop else "") + orientation_lines(scene, cast) + SINGLE_IMAGE_RULE + "\n"

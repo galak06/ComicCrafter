@@ -87,6 +87,20 @@ OUTFIT_LOCK = (
     "only when named: no tactical, armoured or fingerless gloves, body armour, plate carriers, tactical vests, holsters, "
     "utility belts, harnesses or military uniforms unless the character's description, a listed prop or the scene names them. "
 )
+# A panel with a second listed character: the photo and sheet are the hero's alone, else the model gives the other
+# person the hero's face or outfit. OTHER_PEOPLE_MARK also tells the art check to judge likeness on the hero only.
+OTHER_PEOPLE_MARK = "The photo and character sheet show"
+
+
+def other_people_rule(hero: str, others) -> str:
+    """The reference binding for a panel that shows other listed characters ("" for the hero alone)."""
+    if not others:
+        return ""
+    names = " and ".join(others)
+    return (f"{OTHER_PEOPLE_MARK} {hero} only. Draw {names} only from the written description: their own face, hair, "
+            f"build and outfit, clearly a different person from {hero}, never {hero}'s face or garments. ")
+
+
 # Fingerless tactical gloves were the most common design defect (6 of the last 30 rejections, 4 of 4 comics): a
 # ban alone did not hold, so every hero gets a positive "bare hands" unless the look, a prop or the scene names
 # handwear (a Power Gauntlet prop, "gloved hand").
@@ -174,7 +188,7 @@ def establishing_shot(scene: str) -> str:
     """
     if scene_shot(scene) != "Extreme long shot":
         return scene
-    head = re.split(r"\bOne human only\b|\bExpression and body language:", scene, maxsplit=1)[0]
+    head = re.split(r"\bOne human only\b|\bTwo people only\b|\bExpression and body language:", scene, maxsplit=1)[0]
     setting = re.split(r"\b(?:overlooking|looking out|through the window|toward|towards)\b", head, maxsplit=1)[0]
     if not _INDOORS.search(setting) or _OUTDOORS.search(setting):
         return scene

@@ -6,7 +6,8 @@ None of the lettering (captions, dialogue, titles) is ever sent to the image mod
 from typing import Dict, Optional, Sequence, Tuple
 
 from book_comic.scene_requirements import scene_requirements
-from book_comic.comic_rules import ANATOMY_RULE, NO_TEXT_RULE, OUTFIT_LOCK, PANEL_RULES, SINGLE_IMAGE_RULE, bare_hands, cover_scene, crowd_rule, props_rule
+from book_comic.comic_rules import (ANATOMY_RULE, NO_TEXT_RULE, OUTFIT_LOCK, PANEL_RULES, SINGLE_IMAGE_RULE, bare_hands, cover_scene,
+                                    crowd_rule, other_people_rule, props_rule)
 from book_comic.framing import detail_framing, framing_block
 from book_comic.lettering_space import lettering_space
 from book_comic.margins import drawable_style
@@ -112,7 +113,7 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
         people: "name: look; ..." for the characters visible in the panel
         roles: Kinds of the attached reference images, in order (see REFERENCE_ROLES)
     """
-    requirements = scene_requirements(panel['scene'], panel.get('requirements', []))
+    requirements = scene_requirements(panel['scene'], panel.get('requirements', []), panel.get('characters') or ())
     crop = framing_block(cast, panel, requirements)
     limb = detail_framing(requirements)
     if limb:
@@ -123,6 +124,14 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
                   f"outfit's {worn} as on the character sheet, same colour and material. Bare skin unless that "
                   "description includes gloves; no gloves, straps, wraps, bracelets, rings or a different sleeve. "
                   "Preserve its skin tone and age from the references; do not draw the whole character.")
+    hero_card = (cast.get("characters") or [{}])[0]
+    hero = hero_card.get("name_en") or "Hero"
+    others = [n for n in panel.get("characters") or [] if n.strip().lower() != hero.lower()]
+    hands = bare_hands(people, panel['scene'], _props_text(cast, panel['scene']))
+    if others:
+        # Another character's gloves must not drop the hero's bare-hands line, nor the hero's line bind them.
+        hands = bare_hands(hero_card.get("look", ""), panel['scene'], _props_text(cast, panel['scene']))
+        hands = hands.replace("Hands:", f"{hero}'s hands:", 1)
     calm_area = SPLASH if splash else lettering_space(panel, requirements)
     kind = "One full-page, full-bleed comic illustration" if splash else "One full-bleed comic illustration"
     previous = ""
@@ -136,8 +145,8 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
         f"{crop}{canvas_shape(size)}{calm_area}{kind}. Art style: {drawable_style(cast.get('style')) or 'detailed comic book art'}.\n"
         f"Scene: {panel['scene']}\n"
         f"Characters (draw exactly as described): {people or 'none'}\n"
-        f"{bare_hands(people, panel['scene'], _props_text(cast, panel['scene']))}"
-        f"{crowd_rule(panel['scene'])}{describe_references(roles)}{previous}{PANEL_CRAFT}{PANEL_RULES}{props_rule(cast)}"
+        f"{hands}"
+        f"{crowd_rule(panel['scene'])}{describe_references(roles)}{other_people_rule(hero, others)}{previous}{PANEL_CRAFT}{PANEL_RULES}{props_rule(cast)}"
         f"{acceptance_prompt(requirements, cast.get('prop_anchors'))}"
         "Keep the requested shot distance and all focal action visible. "
         f"Use real scenery, never an empty rectangle. {SINGLE_IMAGE_RULE}\n"
@@ -203,7 +212,7 @@ def acceptance_prompt(requirements=(), anchors=None):
     facts = [f"{r['subject']} — {r['attribute']}: {r['expected']}" for r in requirements]
     for r in requirements:
         if r['attribute'] == 'hand':
-            facts.append(f"Use Hero's anatomical {r['expected']} hand, not the opposite hand. Make the thumb and knuckles legible; screen position alone does not determine handedness")
+            facts.append(f"Use {r['subject']}'s anatomical {r['expected']} hand, not the opposite hand. Make the thumb and knuckles legible; screen position alone does not determine handedness")
         if r['attribute'] == 'framing' and r['expected'] == 'hand_detail_only':
             facts.append("Extreme detail crop at the wrist or short sleeve cuff: only the specified hand, cuff and focal objects. The frame cuts off the arm before the elbow. Exclude head, neck, shoulders, torso, waist, legs and the opposite hand")
         if r['attribute'] == 'framing' and r['expected'] == 'feet_detail_only':

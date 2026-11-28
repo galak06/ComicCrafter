@@ -29,6 +29,7 @@ does not make the instrument open. An action in progress states no finished stat
 when the scene says the object is closed or shut. cover_requirements is empty when there is no cover.'''
 # The answer is model output: one malformed or failed answer is asked again before the page fails. A paid page had to
 # be retried by hand after a single comic_preflight_invalid (page 19); a second ask usually parses.
+HERO_ONLY_RULE = 'Hero is the only human shown; established non-human companions may appear.'
 PREFLIGHT_CALLS = 3
 PREFLIGHT_BACKOFF_SECONDS = (3, 10)  # waits after a failed call only (a provider blip, as in art_check); a malformed answer is re-asked at once
 _REQUIREMENT_KEYS = ('subject', 'attribute', 'expected')
@@ -116,13 +117,26 @@ def _explicit_requirements(scene, requirements, subjects=()):
     return result
 
 
+def cast_rule(characters):
+    """The storyboard's human cast: Hero alone, or Hero with the other listed characters (by their English labels)."""
+    others = [c['name_en'] for c in characters[1:] if c.get('name_en')]
+    if not others:
+        return HERO_ONLY_RULE
+    return (f"The humans shown are Hero and {' and '.join(others)}, each listed in characters; no other human appears, "
+            "and established non-human companions may appear. A requirement about another listed character uses that "
+            "character's name as its subject, never Hero.")
+
+
 def review_page(script, vision, include_cover=True, private_names=()):
-    hero_names = {c.get('name', '') for c in script['cast']['characters']} - {''}
-    names = sorted(hero_names | (set(private_names) - {''}), key=len, reverse=True)
+    characters = script['cast']['characters']
+    # Only the hero's real name becomes "Hero"; another character's name becomes its own English label.
+    labels = {c.get('name', ''): ('Hero' if i == 0 else c.get('name_en', '')) for i, c in enumerate(characters)}
+    labels.pop('', None)
+    names = sorted(set(labels) | (set(private_names) - {''}), key=len, reverse=True)
 
     def private(text):
         for name in names:
-            replacement = 'Hero' if name in hero_names else ''
+            replacement = labels.get(name, '')
             # Match a name token, allowing joined Hebrew grammatical prefixes, never a substring of another word.
             pattern = r'(?<!\w)([ובכלמשה]{0,2})' + re.escape(name) + r'(?!\w)'
             text = re.sub(pattern, lambda match: match.group(1) + replacement, text)
@@ -140,7 +154,7 @@ def review_page(script, vision, include_cover=True, private_names=()):
                     'dialogue': [private(d['text']) for d in p.get('dialogue', [])]} for p in script['panels']],
         'cover_scene': private(script['cover']['scene']) if include_cover else None,
     }
-    prompt = REVIEW_PROMPT + '\nStoryboard data:\n' + json.dumps(data, ensure_ascii=False)
+    prompt = REVIEW_PROMPT.replace(HERO_ONLY_RULE, cast_rule(characters)) + '\nStoryboard data:\n' + json.dumps(data, ensure_ascii=False)
     error = 'comic_preflight_unavailable'
     for call in range(PREFLIGHT_CALLS):
         try:
@@ -167,12 +181,13 @@ def _reviewed(script, answer, include_cover):
     panels = answer.get('panels')
     if not isinstance(panels, list) or len(panels) != len(script['panels']):
         raise ValueError('comic_preflight_invalid')
-    subjects = ['Hero', *[p['name'] for p in script['cast'].get('props', [])]]
+    others = [c['name_en'] for c in script['cast']['characters'][1:] if c.get('name_en')]
+    subjects = ['Hero', *others, *[p['name'] for p in script['cast'].get('props', [])]]
     requirements = [_explicit_requirements(scene['scene'], _requirements(p.get('requirements')), subjects)
                     if isinstance(p, dict) else _requirements(None) for scene, p in zip(script['panels'], panels)]
     cover = answer.get('cover_requirements')
     # Without a cover scene in the question (every paid page), a missing cover list says the same as an empty one.
     cover_requirements = _requirements([] if cover is None and not include_cover else cover)
     cover_requirements = _explicit_requirements(script['cover']['scene'], cover_requirements, subjects)
-    return {**script, 'panels': [{**p, 'requirements': scene_requirements(p['scene'], r)} for p, r in zip(script['panels'], requirements)],
+    return {**script, 'panels': [{**p, 'requirements': scene_requirements(p['scene'], r, p.get('characters') or ())} for p, r in zip(script['panels'], requirements)],
             'cover': {**script['cover'], 'requirements': scene_requirements(script['cover']['scene'], cover_requirements)}}

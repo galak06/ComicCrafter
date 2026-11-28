@@ -173,7 +173,7 @@ class PageRenderer:
         # Last, so the other references keep their numbers; kept apart because the check must not compare against it.
         palette = [url for url in [palette_reference(self.options.style_ref)] if url]
         roles += ["palette"] * len(palette)
-        requirements = scene_requirements(panel["scene"], panel.get("requirements", []))
+        requirements = scene_requirements(panel["scene"], panel.get("requirements", []), panel.get("characters") or ())
         self.current_stage = "panel"
         self._diagnostic_start = len(self.audit)
         try:
@@ -218,6 +218,15 @@ class PageRenderer:
         speakers = [
             f"{c['name_en']} ({c['look'][:160]})" for c in (self._character(d.get("speaker", "")) for d in dialogue)
         ]
+        # With two people in the picture, name who is not speaking too: in a wide shot the planner put the tail of a
+        # companion's line on the hero (2026-11-26 two-character run, panel 1).
+        visible = [self._character(n) for n in panel.get("characters") or []]
+        if len(visible) > 1:
+            speakers = [
+                s + "".join(f", not {o['name_en']} ({o['look'][:60]})" for o in visible
+                            if o["name_en"].lower() != (d.get("speaker") or "").strip().lower())
+                for s, d in zip(speakers, dialogue)
+            ]
         reserved = [note_corner(rtl)] if note else []
         font = self.options.font_path
         for precise in (False, True):
