@@ -24,16 +24,31 @@ from book_comic.rejected_art import CHECK_NAMES, unmet_requirements
 HARD_DEFECTS = ("bad_anatomy", "identity_mismatch", "figure_visible", "head_missing")
 # Unasked-for gloves (user decision 2026-11-04): the most common design drift, and a kept draw showed them.
 _GLOVES = re.compile(r"\b(?:fingerless|tactical|gloves?|gloved|mitts?)\b", re.I)
-BARE_HANDS_MARK = "Hands: bare skin on both hands"
+# Without the "Hands:" label: a two-person panel labels it with the hero's name ("Hero's hands: bare skin ...").
+BARE_HANDS_MARK = "bare skin on both hands"
+
+
+# "Maya is missing her requested leather gloves": gloves asked for and not drawn, never unwanted gloves.
+# Only words that say the gloves are absent: "without gloves" or "should have no gloves" asks to remove unwanted ones.
+_MISSING_GLOVES = re.compile(r"\b(?:missing|lacks?|lacking|forgot(?:ten)?|requested)\b[^.;]{0,40}?\b(?:gloves?|mitts?)\b", re.I)
+# A two-person brief labels the bare-hands line with the hero's name; only that character's gloves are unasked.
+_OWNER = re.compile(r"([\w'-]+)'s hands: " + BARE_HANDS_MARK)
 
 
 def unasked_gloves(found: Dict, prompt: str) -> bool:
-    """The check saw gloves (in a correction or a prop/design observation) on a brief that asked for bare hands."""
+    """The check saw gloves (in a correction or a prop/design observation) on a brief that asked for bare hands.
+
+    On a two-person panel only an observation naming the hero counts: another character may wear gloves, and one
+    whose requested gloves are missing is a design fault, not this hard defect.
+    """
     if BARE_HANDS_MARK not in (prompt or "") or not any(found.get(k) for k in ("design_mismatch", "prop_mismatch", "requirement_mismatch")):
         return False
     seen = [*(found.get("corrections") or []), *(str(c.get("observed", "")) for c in found.get("prop_checks") or [] if isinstance(c, dict)),
             *(str(c.get("observed", "")) for c in found.get("requirement_checks") or [] if isinstance(c, dict))]
-    return any(isinstance(s, str) and _GLOVES.search(s) for s in seen)
+    owner = _OWNER.search(prompt)
+    def about_hero(s: str) -> bool:
+        return owner is None or re.search(rf"\b{re.escape(owner.group(1))}\b", s) is not None
+    return any(isinstance(s, str) and _GLOVES.search(s) and not _MISSING_GLOVES.search(s) and about_hero(s) for s in seen)
 
 
 def hard_defect(found: Dict) -> bool:

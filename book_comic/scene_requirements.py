@@ -45,13 +45,30 @@ def _hand_focus(scene):
     return _Tag('feet' if _FEET_WORDS.match(word) else 'hand')
 
 
-def scene_requirements(scene, requirements=()):
+def _hand_owner(scene, match, names):
+    """Whose hand, only when stated: an explicit "Maya's right hand", or the one listed character its clause names
+    (Hero on a Hero-only panel). Two names in the clause, or none with two people listed, is ambiguous: None."""
+    before = scene[:match.start()]
+    if (own := re.search(r"\b(\w+)'s\s+$", before)) and own.group(1) in names:
+        return own.group(1)
+    clause = re.split(r"[.!?,;:]|\b(?:as|while|when|whereas|and then|but)\b", before)[-1]
+    named = {name for name in names if re.search(rf"\b{re.escape(name)}\b", clause)}
+    if len(named) == 1:
+        return named.pop()
+    return 'Hero' if names == ['Hero'] and not named else None
+
+
+def scene_requirements(scene, requirements=(), names=()):
+    """`names`: the panel's characters (Hero and any other listed character by English name), for whose hand it is."""
     result = list(requirements)
-    sides = set(re.findall(r'\b(right|left)\s+hand\b', scene, re.I))
-    sides = {s.lower() for s in sides}
+    matches = list(re.finditer(r'\b(right|left)\s+hand\b', scene, re.I))
+    sides = {m.group(1).lower() for m in matches}
     derived = []
-    if len(sides) == 1:
-        derived.append({'subject': 'Hero', 'attribute': 'hand', 'expected': sides.pop()})
+    # Preflight's hand requirement already names its owner: keep it, never add a guessed one beside it.
+    if len(sides) == 1 and not any(r.get('attribute') == 'hand' for r in result):
+        owner = _hand_owner(scene, matches[0], ['Hero', *[n for n in names if n and n != 'Hero']])
+        if owner:
+            derived.append({'subject': owner, 'attribute': 'hand', 'expected': sides.pop()})
     detail = re.search(r'\bonly\b([^.!?]{0,180}?)\b(?:in frame|visible)\b', scene, re.I)
     detail = detail or re.search(r'\bonly\b([^.!?]{1,180})', scene, re.I)
     tagged = re.search(r'\b(hands?|feet|foot)[ -]only\b', scene, re.I) or _hand_focus(scene)
