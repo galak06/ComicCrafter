@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Sequence
 
 import requests
 
+from generation.openrouter_provider import provider_pin
 from utils import get_logger
 
 logger = get_logger(__name__)
@@ -75,6 +76,9 @@ class OpenRouterImageClient:
             "messages": [{"role": "user", "content": content}],
             "modalities": ["image", "text"],
         }
+        pin = provider_pin(self.model)
+        if pin:
+            payload["provider"] = pin
         if aspect_ratio:
             payload["image_config"] = {"aspect_ratio": aspect_ratio}
 

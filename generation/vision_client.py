@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Union
 import requests
 from PIL import Image
 
+from generation.openrouter_provider import provider_pin
 from utils import get_logger
 
 logger = get_logger(__name__)
@@ -62,17 +63,18 @@ class VisionClient:
         images = image if isinstance(image, (list, tuple)) else ([] if image is None else [image])
         for item in images:
             content.append({"type": "image_url", "image_url": {"url": item if isinstance(item, str) else encode_image(item)}})
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": content}],
+            "response_format": {"type": "json_object"},
+        }
+        pin = provider_pin(model)
+        if pin:
+            payload["provider"] = pin
         response = requests.post(
             OPENROUTER_URL,
             headers={"Authorization": f"Bearer {self.api_key}"},
-            json={
-                "model": model,
-                "messages": [{
-                    "role": "user",
-                    "content": content,
-                }],
-                "response_format": {"type": "json_object"},
-            },
+            json=payload,
             timeout=timeout,
         )
         response.raise_for_status()
