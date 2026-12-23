@@ -279,6 +279,15 @@ without it and the art check never receives it (the checker is told the brief's 
 attached), so likeness, design and scene are still judged against the photo, the sheet and the earlier
 panels only. A file that cannot be read draws the page without it. The pipeline does not set it.
 
+`RenderOptions(supporting_sheet_path=...)` (optional, default `None`) gives the supporting character (the second
+entry of `cast["characters"]`) a sheet of their own: drawn once from their written look, never from the photo, when
+the first panel that lists them is drawn, and reused when the file exists. It is sent (as a JPEG of at most 1536 px,
+role `supporting`, after the photo and the main character's sheet) only with panels that list them. The prompt and the
+art check bind the photo and main sheet to the main character and this sheet to the supporting one; a clearly
+different companion is a design mismatch (redrawn, and may be kept), never an identity mismatch. A sheet that cannot
+be drawn or read leaves those panels to the written look. With every option on, a panel draw carries at most five
+references, and its revision six.
+
 ### Print-safe lettering and lettering boxes
 
 The engine letters a comic before the printer is known, so every caption, balloon, note, sound effect and cover

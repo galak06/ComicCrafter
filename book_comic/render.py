@@ -19,6 +19,7 @@ from book_comic.rejected_art import RejectedArtSaver
 from book_comic.framing import framing_block
 from book_comic.print_safe import as_print_safe, check_page, lettering_box
 from book_comic.image_prompts import NO_TEXT, panel_prompt, sheet_prompt  # noqa: F401  (NO_TEXT re-exported)
+from book_comic.revise import data_url
 from book_comic.render_options import RenderOptions, palette_reference  # noqa: F401  (RenderOptions re-exported)
 from generation.openrouter_image_client import OpenRouterImageClient, closest_aspect_ratio
 from generation.vision_client import VisionClient
@@ -68,6 +69,8 @@ class PageRenderer:
         self.layouts = layouts or LayoutManager()
         self.options = options or RenderOptions()
         self._sheet: Optional[str] = None
+        self._supporting: Optional[str] = None
+        self._supporting_tried = False
         self._previous: Optional[Image.Image] = None
         self.prop_anchors = {}
         self.audit = []
@@ -121,6 +124,15 @@ class PageRenderer:
                                 on_select=self.rejected.select_hook("panel", self.current_panel or 0))
         return request_art(self.images, prompt, [*references, *palette], aspect_ratio)
 
+    def _draw_sheet(self, character: Dict, references: List[str]) -> Image.Image:
+        """One character's sheet; references: the photo for the main character, none for anyone else."""
+        prompt = sheet_prompt(self.cast, character, ["photo"] if references else [])
+        if self.options.check_art:
+            # strict_text: glyphs baked into the sheet would be copied into every panel, so even faint ones redraw.
+            return draw_checked(self.images, self.vision, prompt, references, "2:3", audit=self.audit,
+                                on_reject=self.rejected.hook("sheet"), strict_text=True)
+        return request_art(self.images, prompt, references, "2:3")
+
     def character_sheet(self) -> Optional[str]:
         """Data URL of the main character's sheet, drawn on first use when options.sheet_path is set."""
         path = self.options.sheet_path
@@ -130,15 +142,8 @@ class PageRenderer:
             self.current_stage = "sheet"
             self._diagnostic_start = len(self.audit)
             references = [self.options.photo] if self.options.photo else []
-            prompt = sheet_prompt(self.cast, self.cast["characters"][0], ["photo"] if references else [])
             try:
-                if self.options.check_art:
-                    # strict_text: glyphs baked into the sheet would be copied into every panel, so even faint ones redraw.
-                    sheet = draw_checked(self.images, self.vision, prompt, references, "2:3", audit=self.audit,
-                                         on_reject=self.rejected.hook("sheet"), strict_text=True)
-                else:
-                    sheet = request_art(self.images, prompt, references, "2:3")
-                sheet.save(path)
+                self._draw_sheet(self.cast["characters"][0], references).save(path)
             except Exception as e:
                 if self.options.fail_on_image_error or isinstance(e, ArtCheckError):
                     raise
@@ -155,6 +160,25 @@ class PageRenderer:
             self._sheet = image_url(sheet.convert("RGB"))
         return self._sheet
 
+    def supporting_sheet(self, panel: Dict) -> Optional[str]:
+        """Reference URL of the supporting character's sheet for a panel that lists them, drawn on first use when
+        options.supporting_sheet_path is set. None: the panel does without them, or draws them from their written look.
+        Never raises: a comic is not lost over this sheet, and a failed one is not tried again by this renderer."""
+        path, characters = self.options.supporting_sheet_path, self.cast["characters"]
+        listed = [n.strip().lower() for n in panel.get("characters") or []]
+        if not path or len(characters) < 2 or characters[1]["name_en"].lower() not in listed:
+            return None
+        if not self._supporting_tried:
+            self._supporting_tried = True
+            try:
+                if not Path(path).exists():
+                    self._draw_sheet(characters[1], []).save(path, format="PNG")
+                with Image.open(path) as sheet:
+                    self._supporting = data_url(sheet)
+            except Exception as e:
+                logger.warning(f"Supporting character sheet failed; drawing them from the written look: {type(e).__name__}")
+        return self._supporting
+
     def _image_prompt(self, panel: Dict, roles: tuple = (), splash: bool = False, size: Optional[tuple] = None) -> str:
         people = "; ".join(
             f"{c['name_en']}: {c['look']}" for c in map(self._character, panel.get("characters", []))
@@ -163,7 +187,8 @@ class PageRenderer:
 
     def _draw_panel(self, panel: Dict, size: tuple, splash: bool = False) -> Image.Image:
         roles, references = [], []
-        for role, url in (("photo", self.options.photo), ("sheet", self.character_sheet())):
+        for role, url in (("photo", self.options.photo), ("sheet", self.character_sheet()),
+                          ("supporting", self.supporting_sheet(panel))):
             if url:
                 roles.append(role)
                 references.append(url)

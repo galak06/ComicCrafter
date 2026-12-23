@@ -90,15 +90,26 @@ OUTFIT_LOCK = (
 # A panel with a second listed character: the photo and sheet are the hero's alone, else the model gives the other
 # person the hero's face or outfit. OTHER_PEOPLE_MARK also tells the art check to judge likeness on the hero only.
 OTHER_PEOPLE_MARK = "The photo and character sheet show"
+# In the brief only when the supporting character's own sheet is attached: the art check then compares them with it.
+SUPPORTING_SHEET_MARK = "is the supporting character sheet of"
 
 
-def other_people_rule(hero: str, others) -> str:
-    """The reference binding for a panel that shows other listed characters ("" for the hero alone)."""
+def other_people_rule(hero: str, others, supporting: str = "", image: int = 0) -> str:
+    """The reference binding for a panel that shows other listed characters ("" for the hero alone).
+
+    supporting, image: the character whose own sheet is attached, and that reference's number (0: none attached)."""
     if not others:
         return ""
-    names = " and ".join(others)
-    return (f"{OTHER_PEOPLE_MARK} {hero} only. Draw {names} only from the written description: their own face, hair, "
-            f"build and outfit, clearly a different person from {hero}, never {hero}'s face or garments. ")
+    described = [n for n in others if not image or n.strip().lower() != supporting.lower()]
+    rule = f"{OTHER_PEOPLE_MARK} {hero} only. "
+    if described:
+        rule += (f"Draw {' and '.join(described)} only from the written description: their own face, hair, "
+                 f"build and outfit, clearly a different person from {hero}, never {hero}'s face or garments. ")
+    if len(described) < len(others):
+        rule += (f"Reference image {image} {SUPPORTING_SHEET_MARK} {supporting}, who is not {hero}: draw {supporting} with "
+                 f"that sheet's face, hair, build and outfit, clearly a different person from {hero}, never {hero}'s face or "
+                 f"garments, and take nothing from that sheet for {hero}. ")
+    return rule
 
 
 # Fingerless tactical gloves were the most common design defect (6 of the last 30 rejections, 4 of 4 comics): a

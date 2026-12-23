@@ -21,6 +21,7 @@ NO_TEXT = (
 REFERENCE_ROLES = {
     "photo": "the real person's recognizable facial identity, skin tone and hair, interpreted at the specified age",
     "sheet": "the approved character design: same face, hair, outfit and marks",
+    "supporting": "the supporting character's own design, a different person: never the main character's face, hair or outfit",
     "previous": "the previous panel of this page",
     "panels": "the first page's panels side by side",
     "style": "the comic's front cover, for drawing style, palette, lighting and world only",
@@ -134,6 +135,8 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
         hands = hands.replace("Hands:", f"{hero}'s hands:", 1)
     calm_area = SPLASH if splash else lettering_space(panel, requirements)
     kind = "One full-page, full-bleed comic illustration" if splash else "One full-bleed comic illustration"
+    supporting = (cast["characters"][1].get("name_en") or "") if "supporting" in roles else ""
+    people_rule = other_people_rule(hero, others, supporting, roles.index("supporting") + 1 if supporting else 0)
     previous = ""
     if "previous" in roles:
         previous = (
@@ -146,7 +149,7 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
         f"Scene: {panel['scene']}\n"
         f"Characters (draw exactly as described): {people or 'none'}\n"
         f"{hands}"
-        f"{crowd_rule(panel['scene'])}{describe_references(roles)}{other_people_rule(hero, others)}{previous}{PANEL_CRAFT}{PANEL_RULES}{props_rule(cast)}"
+        f"{crowd_rule(panel['scene'])}{describe_references(roles)}{people_rule}{previous}{PANEL_CRAFT}{PANEL_RULES}{props_rule(cast)}"
         f"{acceptance_prompt(requirements, cast.get('prop_anchors'))}"
         "Keep the requested shot distance and all focal action visible. "
         f"Use real scenery, never an empty rectangle. {SINGLE_IMAGE_RULE}\n"
