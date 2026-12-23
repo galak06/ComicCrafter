@@ -36,6 +36,7 @@ def test_the_sheet_is_drawn_once_without_the_photo_and_sent_only_where_the_chara
     assert [is_sheet(c) for c in calls] == [False, True, False, False] and path.exists()
     alone, sheet, second, third = calls
     assert sheet['references'] == [] and 'red raincoat' in sheet['prompt'] and 'teal blazer' not in sheet['prompt']
+    assert 'no facial hair, bag' in sheet['prompt']  # an invented detail would fight the written look in every panel
     assert [len(c['references']) for c in (alone, second, third)] == [2, 4, 4]  # photo, sheet (+ supporting, previous)
     assert SUPPORTING_SHEET_MARK not in alone['prompt']
     for call in (second, third):

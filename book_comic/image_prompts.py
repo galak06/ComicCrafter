@@ -159,6 +159,9 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
 
 def sheet_prompt(cast: Dict, character: Dict, roles: Sequence[str] = ()) -> str:
     """Prompt for a full-body character reference sheet, drawn before any panel."""
+    # Without a photo the look is all there is: an invented beard or bag on the sheet then fights that look in every panel.
+    only_described = "" if roles else (
+        "Draw only what the description names: no facial hair, bag, watch, jewellery, hat or extra garment it does not mention. ")
     return (
         "Draw one full-body comic character in a relaxed three-quarter pose on a plain background, no text. "
         f"{describe_references(roles)}"
@@ -166,7 +169,7 @@ def sheet_prompt(cast: Dict, character: Dict, roles: Sequence[str] = ()) -> str:
         "separate from the torso, and clothing layers and accessories are easy to identify. Use the selected style's "
         "proportions, including intentional exaggeration, while retaining the specified age cues and likeness. "
         "Use one coherent illustrated medium, clean facial detail and a few crisp clothing and "
-        f"hair details. Character: {character.get('name_en', '')}: {character.get('look', '')}. "
+        f"hair details. Character: {character.get('name_en', '')}: {character.get('look', '')}. {only_described}"
         f"{bare_hands(character.get('look', ''))}"
         f"Style: {drawable_style(cast.get('style')) or 'detailed comic book art'}. {ANATOMY_RULE}{NO_TEXT_RULE}"
     )
