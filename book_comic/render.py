@@ -124,31 +124,37 @@ class PageRenderer:
                                 on_select=self.rejected.select_hook("panel", self.current_panel or 0))
         return request_art(self.images, prompt, [*references, *palette], aspect_ratio)
 
-    def _draw_sheet(self, character: Dict, references: List[str]) -> Image.Image:
-        """One character's sheet; references: the photo for the main character, none for anyone else."""
+    def _draw_sheet(self, character: Dict, references: List[str], stage: str = "sheet") -> Image.Image:
+        """One character's sheet; references: the photo for the main character, none for anyone else.
+        stage names its rejected draws, so two sheets in one panel keep separate files."""
         prompt = sheet_prompt(self.cast, character, ["photo"] if references else [])
         if self.options.check_art:
             # strict_text: glyphs baked into the sheet would be copied into every panel, so even faint ones redraw.
             return draw_checked(self.images, self.vision, prompt, references, "2:3", audit=self.audit,
-                                on_reject=self.rejected.hook("sheet"), strict_text=True)
+                                on_reject=self.rejected.hook(stage), strict_text=True)
         return request_art(self.images, prompt, references, "2:3")
+
+    def _ensure_sheet_file(self, path, character: Dict, references: List[str], stage: str) -> None:
+        """Draw and save a character's sheet at path, unless the file is already there. A failed draw raises."""
+        if Path(path).exists():
+            return
+        self.current_stage = "sheet"
+        self._diagnostic_start = len(self.audit)
+        self._draw_sheet(character, references, stage).save(path, format="PNG")
 
     def character_sheet(self) -> Optional[str]:
         """Data URL of the main character's sheet, drawn on first use when options.sheet_path is set."""
         path = self.options.sheet_path
         if self._sheet or not path:
             return self._sheet
-        if not Path(path).exists():
-            self.current_stage = "sheet"
-            self._diagnostic_start = len(self.audit)
-            references = [self.options.photo] if self.options.photo else []
-            try:
-                self._draw_sheet(self.cast["characters"][0], references).save(path)
-            except Exception as e:
-                if self.options.fail_on_image_error or isinstance(e, ArtCheckError):
-                    raise
-                logger.warning(f"Character sheet failed; drawing panels without it: {e}")
-                return None
+        references = [self.options.photo] if self.options.photo else []
+        try:
+            self._ensure_sheet_file(path, self.cast["characters"][0], references, "sheet")
+        except Exception as e:
+            if self.options.fail_on_image_error or isinstance(e, ArtCheckError):
+                raise
+            logger.warning(f"Character sheet failed; drawing panels without it: {e}")
+            return None
         with Image.open(path) as sheet:
             try:
                 stored = json.loads(sheet.info.get("comic_prop_anchors", "{}"))
@@ -166,14 +172,15 @@ class PageRenderer:
         Never raises: a comic is not lost over this sheet, and a failed one is not tried again by this renderer."""
         path, characters = self.options.supporting_sheet_path, self.cast["characters"]
         listed = [n.strip().lower() for n in panel.get("characters") or []]
-        if not path or len(characters) < 2 or characters[1]["name_en"].lower() not in listed:
+        if not path or len(characters) < 2 or characters[1]["name_en"].strip().lower() not in listed:
             return None
         if not self._supporting_tried:
             self._supporting_tried = True
             try:
-                if not Path(path).exists():
-                    self._draw_sheet(characters[1], []).save(path, format="PNG")
+                self._ensure_sheet_file(path, characters[1], [], "supporting_sheet")
                 with Image.open(path) as sheet:
+                    # JPEG at reference size, not the main sheet's PNG: this sheet is one more image in every panel
+                    # that lists the companion, so it stays small.
                     self._supporting = data_url(sheet)
             except Exception as e:
                 logger.warning(f"Supporting character sheet failed; drawing them from the written look: {type(e).__name__}")

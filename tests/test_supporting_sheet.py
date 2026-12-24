@@ -3,7 +3,7 @@ import pytest
 from PIL import Image
 
 from book_comic.art_check import SUPPORTING_SHEET_NOTE
-from book_comic.comic_rules import SUPPORTING_SHEET_MARK
+from book_comic.comic_rules import SUPPORTING_SHEET_MARK, other_people_rule
 from book_comic.render import PageRenderer, RenderOptions
 from conftest import FakeImages, FakeVision
 from layout.panel_layout import LayoutManager
@@ -90,3 +90,45 @@ def test_an_unreadable_sheet_file_falls_back(tmp_path):
     path = tmp_path / 'supporting.png'
     path.write_bytes(b'not a png')
     assert render(tmp_path, [BOTH] * 3, supporting_sheet_path=path)[0] == render(tmp_path, [BOTH] * 3)[0]
+
+
+def test_the_two_sheets_keep_separate_rejected_files(tmp_path):
+    rejected, seen = tmp_path / 'rejected', {}
+
+    def first_draw_of_each_sheet_has_text(p, i):
+        if 'three-quarter pose' not in p:
+            return dict(CLEAN)
+        who = 'Maya' if 'Character: Maya' in p else 'Hero'
+        seen[who] = seen.get(who, 0) + 1
+        return {**CLEAN, 'has_text': seen[who] == 1, 'text_prominent': seen[who] == 1}
+
+    render(tmp_path, [BOTH], answer=first_draw_of_each_sheet_has_text, sheet_path=tmp_path / 'hero.png',
+           supporting_sheet_path=tmp_path / 'supporting.png', rejected_dir=rejected)
+    assert {'sheet_p0_d1.png', 'supporting_sheet_p0_d1.png'} <= {f.name for f in rejected.glob('*.png')}
+
+
+def test_a_stray_space_in_the_companion_name_still_matches(tmp_path):
+    cast = {**CAST, 'characters': [CAST['characters'][0], {**CAST['characters'][1], 'name_en': 'Maya '}]}
+    path = tmp_path / 'supporting.png'
+    render(tmp_path, [BOTH], cast=cast, supporting_sheet_path=path)
+    assert path.exists()
+
+
+def test_no_sheet_describes_every_other_character():
+    rule = other_people_rule('Hero', ['Maya'])
+    assert 'Draw Maya only from the written description' in rule and 'Reference image' not in rule
+
+
+def test_the_supporting_sheet_is_bound_to_its_image_and_only_the_others_are_described():
+    rule = other_people_rule('Hero', ['Maya', 'Omer'], ('Maya', 3))
+    assert 'Reference image 3 is the supporting character sheet of Maya' in rule
+    assert 'Draw Omer only from the written description' in rule and 'Draw Maya only' not in rule
+
+
+def test_the_sheet_line_needs_the_companion_in_the_panel():
+    rule = other_people_rule('Hero', ['Omer'], ('Maya', 3))
+    assert 'Reference image' not in rule and 'Draw Omer only' in rule
+
+
+def test_no_other_characters_means_no_rule():
+    assert other_people_rule('Hero', [], ('Maya', 3)) == ''

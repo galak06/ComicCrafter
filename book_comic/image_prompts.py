@@ -135,8 +135,9 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
         hands = hands.replace("Hands:", f"{hero}'s hands:", 1)
     calm_area = SPLASH if splash else lettering_space(panel, requirements)
     kind = "One full-page, full-bleed comic illustration" if splash else "One full-bleed comic illustration"
-    supporting = (cast["characters"][1].get("name_en") or "") if "supporting" in roles else ""
-    people_rule = other_people_rule(hero, others, supporting, roles.index("supporting") + 1 if supporting else 0)
+    supporting_name = (cast["characters"][1].get("name_en") or "") if "supporting" in roles else ""
+    supporting = (supporting_name, roles.index("supporting") + 1) if supporting_name else None
+    people_rule = other_people_rule(hero, others, supporting)
     previous = ""
     if "previous" in roles:
         previous = (

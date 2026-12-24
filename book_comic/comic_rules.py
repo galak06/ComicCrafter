@@ -94,22 +94,31 @@ OTHER_PEOPLE_MARK = "The photo and character sheet show"
 SUPPORTING_SHEET_MARK = "is the supporting character sheet of"
 
 
-def other_people_rule(hero: str, others, supporting: str = "", image: int = 0) -> str:
+def other_people_rule(hero: str, others, supporting: Optional[tuple] = None) -> str:
     """The reference binding for a panel that shows other listed characters ("" for the hero alone).
 
-    supporting, image: the character whose own sheet is attached, and that reference's number (0: none attached)."""
+    supporting: (name, reference number) when that listed character's own sheet is attached, else None."""
     if not others:
         return ""
-    described = [n for n in others if not image or n.strip().lower() != supporting.lower()]
+    sheet_name = supporting[0].strip().lower() if supporting else None
+    described = [n for n in others if n.strip().lower() != sheet_name]
     rule = f"{OTHER_PEOPLE_MARK} {hero} only. "
     if described:
-        rule += (f"Draw {' and '.join(described)} only from the written description: their own face, hair, "
-                 f"build and outfit, clearly a different person from {hero}, never {hero}'s face or garments. ")
-    if len(described) < len(others):
-        rule += (f"Reference image {image} {SUPPORTING_SHEET_MARK} {supporting}, who is not {hero}: draw {supporting} with "
-                 f"that sheet's face, hair, build and outfit, clearly a different person from {hero}, never {hero}'s face or "
-                 f"garments, and take nothing from that sheet for {hero}. ")
+        rule += _described_rule(hero, described)
+    if supporting and len(described) < len(others):
+        rule += _supporting_sheet_rule(hero, *supporting)
     return rule
+
+
+def _described_rule(hero: str, names) -> str:
+    return (f"Draw {' and '.join(names)} only from the written description: their own face, hair, "
+            f"build and outfit, clearly a different person from {hero}, never {hero}'s face or garments. ")
+
+
+def _supporting_sheet_rule(hero: str, name: str, image: int) -> str:
+    return (f"Reference image {image} {SUPPORTING_SHEET_MARK} {name}, who is not {hero}: draw {name} with "
+            f"that sheet's face, hair, build and outfit, clearly a different person from {hero}, never {hero}'s face or "
+            f"garments, and take nothing from that sheet for {hero}. ")
 
 
 # Fingerless tactical gloves were the most common design defect (6 of the last 30 rejections, 4 of 4 comics): a
