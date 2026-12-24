@@ -6,7 +6,7 @@ None of the lettering (captions, dialogue, titles) is ever sent to the image mod
 from typing import Dict, Optional, Sequence, Tuple
 
 from book_comic.scene_requirements import scene_requirements
-from book_comic.comic_rules import (ANATOMY_RULE, NO_TEXT_RULE, OUTFIT_LOCK, PANEL_RULES, SINGLE_IMAGE_RULE, bare_hands, cover_scene,
+from book_comic.comic_rules import (ANATOMY_RULE, NO_TEXT_RULE, companion, OUTFIT_LOCK, PANEL_RULES, SINGLE_IMAGE_RULE, bare_hands, cover_scene,
                                     crowd_rule, other_people_rule, props_rule)
 from book_comic.framing import detail_framing, framing_block
 from book_comic.lettering_space import lettering_space
@@ -21,6 +21,7 @@ NO_TEXT = (
 REFERENCE_ROLES = {
     "photo": "the real person's recognizable facial identity, skin tone and hair, interpreted at the specified age",
     "sheet": "the approved character design: same face, hair, outfit and marks",
+    "supporting": "the supporting character's own design, a different person: never the main character's face, hair or outfit",
     "previous": "the previous panel of this page",
     "panels": "the first page's panels side by side",
     "style": "the comic's front cover, for drawing style, palette, lighting and world only",
@@ -66,9 +67,11 @@ def describe_references(roles: Sequence[str]) -> str:
     # earlier pictures is said only when a real one (STORY_ROLES) is attached too. Without one it is always said, as before.
     earlier = "" if "palette" in roles and not any(role in STORY_ROLES for role in roles) else EARLIER_PICTURES
     named = "; ".join(f"reference image {i} is {REFERENCE_ROLES[role]}" for i, role in enumerate(roles, 1))
+    # With both sheets attached, "the character sheet" would also read as the companion's: say it is the main character's.
+    sheet = "the main character's sheet" if "supporting" in roles and "sheet" in roles else "the character sheet"
     return (
         f"Attached references: {named}. "
-        "Reference priority: the photo establishes likeness; the character sheet fixes the illustrated face, "
+        f"Reference priority: the photo establishes likeness; {sheet} fixes the illustrated face, "
         "age cues, head-to-body proportions, hair, facial hair and exact garment construction. "
         "The specified age group controls depicted age; explicit appearance details override photo hair or accessories. "
         "Use the photo for unspecified details and retain recognizable facial identity within that age group. "
@@ -134,6 +137,9 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
         hands = hands.replace("Hands:", f"{hero}'s hands:", 1)
     calm_area = SPLASH if splash else lettering_space(panel, requirements)
     kind = "One full-page, full-bleed comic illustration" if splash else "One full-bleed comic illustration"
+    named = (companion(cast) or {}).get("name_en") or ""
+    supporting = (named, roles.index("supporting") + 1) if "supporting" in roles and named else None
+    people_rule = other_people_rule(hero, others, supporting)
     previous = ""
     if "previous" in roles:
         previous = (
@@ -146,7 +152,7 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
         f"Scene: {panel['scene']}\n"
         f"Characters (draw exactly as described): {people or 'none'}\n"
         f"{hands}"
-        f"{crowd_rule(panel['scene'])}{describe_references(roles)}{other_people_rule(hero, others)}{previous}{PANEL_CRAFT}{PANEL_RULES}{props_rule(cast)}"
+        f"{crowd_rule(panel['scene'])}{describe_references(roles)}{people_rule}{previous}{PANEL_CRAFT}{PANEL_RULES}{props_rule(cast)}"
         f"{acceptance_prompt(requirements, cast.get('prop_anchors'))}"
         "Keep the requested shot distance and all focal action visible. "
         f"Use real scenery, never an empty rectangle. {SINGLE_IMAGE_RULE}\n"
@@ -154,18 +160,36 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
     )
 
 
+def _companion_body(hands: str) -> str:
+    """The sheet's body rules for the companion, who may be an animal: the cast has no species field, only the look."""
+    return (
+        "If the description is of a person: the footwear is visible and the hands are separate from the torso. "
+        f"{hands}{ANATOMY_RULE}"
+        "If it is of an animal or another non-human creature, ignore those human rules: draw its natural anatomy, "
+        "coat and stance, with the limbs its kind has, and no human hands, clothing or footwear the description does not name. "
+    )
+
+
 def sheet_prompt(cast: Dict, character: Dict, roles: Sequence[str] = ()) -> str:
     """Prompt for a full-body character reference sheet, drawn before any panel."""
+    hands = bare_hands(character.get("look", ""))
+    if character == companion(cast):
+        visible, body, anatomy = "the entire silhouette is visible", _companion_body(hands), ""
+    else:
+        visible, body, anatomy = "the entire silhouette and footwear are visible, hands are separate from the torso", hands, ANATOMY_RULE
+    # Without a photo the look is all there is: an invented beard or bag on the sheet then fights that look in every panel.
+    only_described = "" if roles else (
+        "Draw only what the description names: no facial hair, bag, watch, jewellery, hat or extra garment it does not mention. ")
     return (
         "Draw one full-body comic character in a relaxed three-quarter pose on a plain background, no text. "
         f"{describe_references(roles)}"
-        "Make a usable production character reference: the entire silhouette and footwear are visible, hands are "
-        "separate from the torso, and clothing layers and accessories are easy to identify. Use the selected style's "
+        "Make a usable production character reference: "
+        f"{visible}, and clothing layers and accessories are easy to identify. Use the selected style's "
         "proportions, including intentional exaggeration, while retaining the specified age cues and likeness. "
         "Use one coherent illustrated medium, clean facial detail and a few crisp clothing and "
-        f"hair details. Character: {character.get('name_en', '')}: {character.get('look', '')}. "
-        f"{bare_hands(character.get('look', ''))}"
-        f"Style: {drawable_style(cast.get('style')) or 'detailed comic book art'}. {ANATOMY_RULE}{NO_TEXT_RULE}"
+        f"hair details. Character: {character.get('name_en', '')}: {character.get('look', '')}. {only_described}"
+        f"{body}"
+        f"Style: {drawable_style(cast.get('style')) or 'detailed comic book art'}. {anatomy}{NO_TEXT_RULE}"
     )
 
 

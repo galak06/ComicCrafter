@@ -90,15 +90,50 @@ OUTFIT_LOCK = (
 # A panel with a second listed character: the photo and sheet are the hero's alone, else the model gives the other
 # person the hero's face or outfit. OTHER_PEOPLE_MARK also tells the art check to judge likeness on the hero only.
 OTHER_PEOPLE_MARK = "The photo and character sheet show"
+# In the brief only when the supporting character's own sheet is attached: the art check then compares them with it.
+SUPPORTING_SHEET_MARK = "is the supporting character sheet of"
 
 
-def other_people_rule(hero: str, others) -> str:
-    """The reference binding for a panel that shows other listed characters ("" for the hero alone)."""
+def with_clean_names(cast: Dict) -> Dict:
+    """A copy of the cast with every name_en stripped ("" when missing). A main character without one is refused:
+    the panels list characters by that name, so their written look would be lost without a word."""
+    characters = [{**c, "name_en": (c.get("name_en") or "").strip()} for c in cast["characters"]]
+    if characters and not characters[0]["name_en"]:
+        raise ValueError("comic_cast_invalid: the main character has no name_en")
+    return {**cast, "characters": characters}
+
+
+def companion(cast: Dict) -> Optional[Dict]:
+    """The supporting character: the cast's second listed character (None for a cast of one)."""
+    characters = cast.get("characters") or []
+    return characters[1] if len(characters) > 1 else None
+
+
+def other_people_rule(hero: str, others, supporting: Optional[tuple] = None) -> str:
+    """The reference binding for a panel that shows other listed characters ("" for the hero alone).
+
+    supporting: (name, reference number) when that listed character's own sheet is attached, else None."""
     if not others:
         return ""
-    names = " and ".join(others)
-    return (f"{OTHER_PEOPLE_MARK} {hero} only. Draw {names} only from the written description: their own face, hair, "
+    sheet_name = supporting[0].strip().lower() if supporting else None
+    described = [n for n in others if n.strip().lower() != sheet_name]
+    rule = f"{OTHER_PEOPLE_MARK} {hero} only. "
+    if described:
+        rule += _described_rule(hero, described)
+    if supporting and len(described) < len(others):
+        rule += _supporting_sheet_rule(hero, *supporting)
+    return rule
+
+
+def _described_rule(hero: str, names) -> str:
+    return (f"Draw {' and '.join(names)} only from the written description: their own face, hair, "
             f"build and outfit, clearly a different person from {hero}, never {hero}'s face or garments. ")
+
+
+def _supporting_sheet_rule(hero: str, name: str, image: int) -> str:
+    return (f"Reference image {image} {SUPPORTING_SHEET_MARK} {name}, who is not {hero}: draw {name} with "
+            f"that sheet's face, hair, build and outfit, clearly a different person from {hero}, never {hero}'s face or "
+            f"garments, and take nothing from that sheet for {hero}. ")
 
 
 # Fingerless tactical gloves were the most common design defect (6 of the last 30 rejections, 4 of 4 comics): a

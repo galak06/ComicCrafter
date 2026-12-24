@@ -31,6 +31,10 @@ class RenderOptions:
         photo: Reference photo of the main character (http or data: URL)
         sheet_path: Where the main character's sheet is drawn once (and reused); it is then a reference
             for every panel. None draws no sheet
+        supporting_sheet_path: Where the sheet of the supporting character (the cast's second character) is drawn once
+            from their written look (never from the photo) and reused; it is then a reference for the panels that list
+            them, and for no other draw. A sheet that cannot be drawn or read leaves those panels to the written look.
+            None (the default) changes nothing
         dpi: DPI tag for saved page PNGs (e.g. PRINT_DPI); None leaves PIL's default
         rejected_dir: When set, every draw the art check rejects (panel, cover, sheet) is saved there as
             <stage>_p<panel>_d<draw>.png plus a .json of failed check names, reasons, and the prompt and requirements
@@ -56,6 +60,7 @@ class RenderOptions:
     rejected_dir: Optional[Path] = None
     style_ref: Optional[StyleRef] = None
     print_safe: Optional[Union[PrintSafe, dict]] = None
+    supporting_sheet_path: Optional[Path] = None
 
 
 def palette_reference(source: Optional[StyleRef]) -> Optional[str]:

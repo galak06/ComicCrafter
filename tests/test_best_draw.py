@@ -275,7 +275,7 @@ def test_the_revision_carries_prop_evidence_and_never_a_framing_row():
     prompt = revision_prompt("brief", found, (), requirements, {"the lantern": "turquoise disk"})
     assert "hand_detail_only" not in prompt.split("The original brief")[0]
     assert '"observed": "open"' in prompt and '"prop": "the lantern"' in prompt and '"canonical": "turquoise disk"' in prompt
-    assert "redraw the character's face, hair, proportions and outfit" in prompt and "character exactly" not in prompt
+    assert "redraw only the characters that do not match" in prompt and "character exactly" not in prompt
 
 
 def test_a_revision_keeps_only_what_was_not_the_defect():

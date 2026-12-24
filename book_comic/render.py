@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 from PIL import Image, ImageOps, ImageDraw
 from PIL.PngImagePlugin import PngInfo
 
-from book_comic.comic_rules import establishing_shot
+from book_comic.comic_rules import companion, establishing_shot, with_clean_names
 from book_comic.scene_requirements import scene_requirements
 from book_comic.sfx import letter_sfx, sfx_text
 from book_comic.art_check import ArtCheckError, draw_checked, request_art
@@ -19,6 +19,7 @@ from book_comic.rejected_art import RejectedArtSaver
 from book_comic.framing import framing_block
 from book_comic.print_safe import as_print_safe, check_page, lettering_box
 from book_comic.image_prompts import NO_TEXT, panel_prompt, sheet_prompt  # noqa: F401  (NO_TEXT re-exported)
+from book_comic.revise import data_url
 from book_comic.render_options import RenderOptions, palette_reference  # noqa: F401  (RenderOptions re-exported)
 from generation.openrouter_image_client import OpenRouterImageClient, closest_aspect_ratio
 from generation.vision_client import VisionClient
@@ -61,13 +62,15 @@ class PageRenderer:
         layouts: Optional[LayoutManager] = None,
         options: Optional[RenderOptions] = None,
     ):
-        self.cast = cast
-        self.looks = {c["name_en"].lower(): c for c in cast["characters"]}
+        self.cast = with_clean_names(cast)  # a bad cast fails here, before any image call
+        self.looks = {c["name_en"].lower(): c for c in self.cast["characters"] if c["name_en"]}
         self.images = images or OpenRouterImageClient()
         self.vision = vision or VisionClient()
         self.layouts = layouts or LayoutManager()
         self.options = options or RenderOptions()
         self._sheet: Optional[str] = None
+        self._supporting: Optional[str] = None
+        self._supporting_tried = False
         self._previous: Optional[Image.Image] = None
         self.prop_anchors = {}
         self.audit = []
@@ -121,29 +124,37 @@ class PageRenderer:
                                 on_select=self.rejected.select_hook("panel", self.current_panel or 0))
         return request_art(self.images, prompt, [*references, *palette], aspect_ratio)
 
+    def _draw_sheet(self, character: Dict, references: List[str], stage: str = "sheet") -> Image.Image:
+        """One character's sheet; references: the photo for the main character, none for anyone else.
+        stage names its rejected draws, so two sheets in one panel keep separate files."""
+        prompt = sheet_prompt(self.cast, character, ["photo"] if references else [])
+        if self.options.check_art:
+            # strict_text: glyphs baked into the sheet would be copied into every panel, so even faint ones redraw.
+            return draw_checked(self.images, self.vision, prompt, references, "2:3", audit=self.audit,
+                                on_reject=self.rejected.hook(stage), strict_text=True)
+        return request_art(self.images, prompt, references, "2:3")
+
+    def _ensure_sheet_file(self, path, character: Dict, references: List[str], stage: str) -> None:
+        """Draw and save a character's sheet at path, unless the file is already there. A failed draw raises."""
+        if Path(path).exists():
+            return
+        self.current_stage = "sheet"
+        self._diagnostic_start = len(self.audit)
+        self._draw_sheet(character, references, stage).save(path, format="PNG")
+
     def character_sheet(self) -> Optional[str]:
         """Data URL of the main character's sheet, drawn on first use when options.sheet_path is set."""
         path = self.options.sheet_path
         if self._sheet or not path:
             return self._sheet
-        if not Path(path).exists():
-            self.current_stage = "sheet"
-            self._diagnostic_start = len(self.audit)
-            references = [self.options.photo] if self.options.photo else []
-            prompt = sheet_prompt(self.cast, self.cast["characters"][0], ["photo"] if references else [])
-            try:
-                if self.options.check_art:
-                    # strict_text: glyphs baked into the sheet would be copied into every panel, so even faint ones redraw.
-                    sheet = draw_checked(self.images, self.vision, prompt, references, "2:3", audit=self.audit,
-                                         on_reject=self.rejected.hook("sheet"), strict_text=True)
-                else:
-                    sheet = request_art(self.images, prompt, references, "2:3")
-                sheet.save(path)
-            except Exception as e:
-                if self.options.fail_on_image_error or isinstance(e, ArtCheckError):
-                    raise
-                logger.warning(f"Character sheet failed; drawing panels without it: {e}")
-                return None
+        references = [self.options.photo] if self.options.photo else []
+        try:
+            self._ensure_sheet_file(path, self.cast["characters"][0], references, "sheet")
+        except Exception as e:
+            if self.options.fail_on_image_error or isinstance(e, ArtCheckError):
+                raise
+            logger.warning(f"Character sheet failed; drawing panels without it: {e}")
+            return None
         with Image.open(path) as sheet:
             try:
                 stored = json.loads(sheet.info.get("comic_prop_anchors", "{}"))
@@ -155,6 +166,34 @@ class PageRenderer:
             self._sheet = image_url(sheet.convert("RGB"))
         return self._sheet
 
+    def supporting_sheet(self, panel: Dict) -> Optional[str]:
+        """Reference URL of the supporting character's sheet, for a panel that lists them. None: the panel does
+        without it (no path, no companion name, or they are not in the panel)."""
+        name = ((companion(self.cast) or {}).get("name_en") or "").strip().lower()
+        listed = [n.strip().lower() for n in panel.get("characters") or []]
+        if not self.options.supporting_sheet_path or not name or name not in listed:
+            return None
+        return self._companion_sheet_url()
+
+    def _companion_sheet_url(self) -> Optional[str]:
+        """The companion's sheet, drawn or read once per renderer. Never raises: a comic is not lost over this sheet,
+        and a failed one is not tried again; the panels then draw the companion from the written look."""
+        if not self._supporting_tried:
+            self._supporting_tried = True
+            try:
+                self._supporting = self._read_companion_sheet()
+            except Exception as e:
+                logger.warning(f"Supporting character sheet failed; drawing them from the written look: {type(e).__name__}")
+        return self._supporting
+
+    def _read_companion_sheet(self) -> str:
+        path = self.options.supporting_sheet_path
+        self._ensure_sheet_file(path, companion(self.cast), [], "supporting_sheet")
+        with Image.open(path) as sheet:
+            # JPEG at reference size, not the main sheet's PNG: this sheet is one more image in every panel that
+            # lists the companion, so it stays small.
+            return data_url(sheet)
+
     def _image_prompt(self, panel: Dict, roles: tuple = (), splash: bool = False, size: Optional[tuple] = None) -> str:
         people = "; ".join(
             f"{c['name_en']}: {c['look']}" for c in map(self._character, panel.get("characters", []))
@@ -163,7 +202,8 @@ class PageRenderer:
 
     def _draw_panel(self, panel: Dict, size: tuple, splash: bool = False) -> Image.Image:
         roles, references = [], []
-        for role, url in (("photo", self.options.photo), ("sheet", self.character_sheet())):
+        for role, url in (("photo", self.options.photo), ("sheet", self.character_sheet()),
+                          ("supporting", self.supporting_sheet(panel))):
             if url:
                 roles.append(role)
                 references.append(url)
@@ -216,7 +256,7 @@ class PageRenderer:
         rtl = self._rtl(texts + [caption, note, sfx])
         # Telling the vision model what each speaker looks like keeps tails on the right character
         speakers = [
-            f"{c['name_en']} ({c['look'][:160]})" for c in (self._character(d.get("speaker", "")) for d in dialogue)
+            f"{c['name_en']} ({c['look'][:160]})" for c in (self._character(d.get("speaker") or "") for d in dialogue)
         ]
         # With two people in the picture, name who is not speaking too: in a wide shot the planner put the tail of a
         # companion's line on the hero (2026-11-26 two-character run, panel 1).
