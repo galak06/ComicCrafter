@@ -142,10 +142,11 @@ def extra_person(answer: Dict, found: Dict) -> bool:
 
 
 def fresh_redraw(found: Optional[Dict]) -> bool:
-    """The next draw starts from scratch instead of revising this one: paper margins, a squashed figure, or a wrong
-    crop (a revision keeps the composition and can only squeeze the figure into it). A seam is still revised."""
+    """The next draw starts from scratch instead of revising this one: paper margins, a squashed figure, a wrong
+    supporting character (sent back, the rejected face competes with their sheet), or a wrong crop (a revision keeps
+    the composition and can only squeeze the figure into it). A seam is still revised."""
     found = found or {}
-    if found.get("margins_redraw") or found.get("squashed_figure"):
+    if found.get("margins_redraw") or found.get("squashed_figure") or found.get("companion_correction"):
         return True
     corrections: Sequence[str] = found.get("corrections") or []
     return bool(found.get("scene_mismatch")) and not found.get("seam") and any(_REFRAME.search(c) for c in corrections)
