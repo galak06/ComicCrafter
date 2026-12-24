@@ -94,6 +94,15 @@ OTHER_PEOPLE_MARK = "The photo and character sheet show"
 SUPPORTING_SHEET_MARK = "is the supporting character sheet of"
 
 
+def with_clean_names(cast: Dict) -> Dict:
+    """A copy of the cast with every name_en stripped ("" when missing). A main character without one is refused:
+    the panels list characters by that name, so their written look would be lost without a word."""
+    characters = [{**c, "name_en": (c.get("name_en") or "").strip()} for c in cast["characters"]]
+    if characters and not characters[0]["name_en"]:
+        raise ValueError("comic_cast_invalid: the main character has no name_en")
+    return {**cast, "characters": characters}
+
+
 def companion(cast: Dict) -> Optional[Dict]:
     """The supporting character: the cast's second listed character (None for a cast of one)."""
     characters = cast.get("characters") or []

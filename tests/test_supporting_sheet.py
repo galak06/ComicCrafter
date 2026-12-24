@@ -3,9 +3,10 @@ import pytest
 from PIL import Image
 
 from book_comic.art_check import SUPPORTING_SHEET_NOTE
-from book_comic.comic_rules import SUPPORTING_SHEET_MARK, other_people_rule
-from book_comic.image_prompts import describe_references
+from book_comic.comic_rules import ANATOMY_RULE, SUPPORTING_SHEET_MARK, other_people_rule
+from book_comic.image_prompts import describe_references, sheet_prompt
 from book_comic.render import PageRenderer, RenderOptions
+from book_comic.revise import revision_prompt
 from conftest import FakeImages, FakeVision
 from layout.panel_layout import LayoutManager
 
@@ -16,6 +17,7 @@ SMALL = LayoutManager(page_width=400, page_height=600, margin=10, gutter=10)
 ALONE = {'scene': 'Medium shot: Hero reads.', 'characters': ['Hero']}
 BOTH = {'scene': 'Medium shot: Hero and Maya talk.', 'characters': ['Hero', 'Maya']}
 CLEAN = {'has_text': False, 'bad_anatomy': False, 'identity_mismatch': False, 'design_mismatch': False, 'scene_mismatch': False, 'head_top': 400}
+BUBBLE = {'lines': [{'mouth': [500, 300], 'bubble': [300, 60]}], 'protected': []}
 
 
 def is_sheet(call):
@@ -159,10 +161,56 @@ def test_the_prompt_names_the_main_sheet_only_when_a_companion_sheet_is_attached
 ], ids=['no speaker', 'blank character'])
 def test_a_companion_without_an_english_name_is_never_looked_up_by_a_blank_name(tmp_path, panel):
     cast = {**CAST, 'characters': [CAST['characters'][0], {'name': 'מאיה', 'look': 'red raincoat'}]}
-    bubble = {'lines': [{'mouth': [500, 300], 'bubble': [300, 60]}], 'protected': []}
-    calls, _ = render(tmp_path, [panel], answer=lambda p, i: {**CLEAN, **bubble}, cast=cast)
+    calls, _ = render(tmp_path, [panel], answer=lambda p, i: {**CLEAN, **BUBBLE}, cast=cast)
     assert all('red raincoat' not in c['prompt'] for c in calls)
 
 
 def test_the_prompt_does_not_name_a_main_sheet_that_is_not_attached():
     assert "the main character's sheet" not in describe_references(['photo', 'supporting'])
+
+
+def named(hero, companion):
+    """CAST with these two English names."""
+    return {**CAST, 'characters': [{**c, 'name_en': n} for c, n in zip(CAST['characters'], (hero, companion))]}
+
+
+def test_stray_spaces_in_the_cast_names_never_set_a_character_against_themselves(tmp_path):
+    cast = named('Hero ', 'Maya ')
+    panel = {**BOTH, 'dialogue': [{'speaker': 'Maya', 'text': 'שלום'}]}
+    calls, vision = render(tmp_path, [panel], answer=lambda p, i: {**CLEAN, **BUBBLE}, cast=cast)
+    planner = next(p for p in vision.prompts if ', not Hero' in p)
+    assert 'not Maya' not in planner
+    assert 'Draw Maya only from the written description' in calls[0]['prompt']  # never "Draw Hero and Maya"
+    assert cast == named('Hero ', 'Maya ')  # the caller's cast is not changed
+
+
+@pytest.mark.parametrize('name', [None, '', ' '])
+def test_a_main_character_without_an_english_name_is_refused_before_any_image_call(tmp_path, name):
+    images = FakeImages([Image.new('RGB', (64, 64), 'white')])
+    with pytest.raises(ValueError, match='comic_cast_invalid'):
+        render(tmp_path, [ALONE], images=images, cast=named(name, 'Maya'))
+    assert images.calls == []
+
+
+def test_a_null_speaker_is_a_line_with_no_speaker(tmp_path):
+    def planner_prompts(line):
+        return render(tmp_path, [{**BOTH, 'dialogue': [line]}], answer=lambda p, i: {**CLEAN, **BUBBLE})[1].prompts
+    assert planner_prompts({'speaker': None, 'text': 'שלום'}) == planner_prompts({'text': 'שלום'})
+
+
+@pytest.mark.parametrize('flag', ['identity_mismatch', 'design_mismatch'])
+def test_a_revision_matches_each_character_to_their_own_references(flag):
+    request = revision_prompt('brief', {**CLEAN, flag: True}).split('The original brief')[0]
+    assert 'their own references or written description' in request
+    assert 'leave characters that are already right unchanged' in request
+    assert 'the character sheet' not in request and "the character's" not in request  # would read as the main character's
+
+
+def test_the_companion_sheet_applies_the_human_rules_only_to_a_person():
+    hero, maya = CAST['characters']
+    prompt = sheet_prompt(CAST, maya)
+    human, animal = prompt.index('If the description is of a person'), prompt.index('If it is of an animal')
+    for rule in ('footwear is visible', 'Hands: bare skin', ANATOMY_RULE):
+        assert prompt.count(rule) == 1 and human < prompt.index(rule) < animal
+    assert 'natural anatomy' in prompt[animal:]
+    assert 'If the description is of a person' not in sheet_prompt(CAST, hero)

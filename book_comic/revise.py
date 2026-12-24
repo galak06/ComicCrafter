@@ -26,8 +26,8 @@ _FIXES = {
     "bad_anatomy": "each person has exactly two arms and two hands with five fingers, every limb attached to its own body",
     "gloves": "both hands are bare skin, without gloves, wraps or straps",
     "seam": "one continuous picture: the dividing line is gone and the scene runs unbroken across it",
-    "identity_mismatch": "the face, age, hair and proportions match the reference photo and character sheet",
-    "design_mismatch": "the outfit and prop construction match the character sheet exactly",
+    "identity_mismatch": "the main character's face, age, hair and proportions match their reference photo and character sheet",
+    "design_mismatch": "each character's design and outfit match their own sheet or written description, and the prop construction is exact",
     "head_missing": "the main character's whole head and face are inside the picture, on the shoulders, drawn as the references show",
 }
 _CHARACTER_FIXES = ("identity_mismatch", "design_mismatch")
@@ -71,12 +71,14 @@ def revision_prompt(brief: str, found: Dict, extra: Sequence[str] = (), requirem
     if not wanted:
         wanted.append("the picture matches the brief's planned shot, action and expression")
     # Keep only what was not the defect: a wrong shot, action or facing means the staging is redone; a wrong face or
-    # outfit means the character is redrawn to the references; a seam alone keeps everything.
+    # outfit means that character is redrawn to their own references (the check's flags do not say whose: a companion
+    # has a sheet or look of their own, and the ones already right stay); a seam alone keeps everything.
     character = any(found.get(k) for k in _CHARACTER_FIXES)
     staging = bool(found.get("requirement_mismatch")) or bool(found.get("scene_mismatch") and not found.get("seam"))
     kept = ["setting", "colours", "art style"] + ([] if staging else ["composition", "camera"]) + ([] if character else ["character"])
     redo = (["re-stage the shot, action and facing exactly as the brief plans them"] if staging else []) + (
-        ["redraw the character's face, hair, proportions and outfit as the references show"] if character else [])
+        ["redraw only the characters that do not match, each with the face, hair, proportions and outfit of their own references "
+         "or written description, and leave characters that are already right unchanged"] if character else [])
     keep = ", ".join(kept) + " exactly as they are" + (", and " + "; ".join(redo) if redo else "")
     return (
         f"{REVISE_MARK}, which is your previous attempt at this picture. Keep its {keep}. "

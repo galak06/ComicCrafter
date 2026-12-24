@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 from PIL import Image, ImageOps, ImageDraw
 from PIL.PngImagePlugin import PngInfo
 
-from book_comic.comic_rules import companion, establishing_shot
+from book_comic.comic_rules import companion, establishing_shot, with_clean_names
 from book_comic.scene_requirements import scene_requirements
 from book_comic.sfx import letter_sfx, sfx_text
 from book_comic.art_check import ArtCheckError, draw_checked, request_art
@@ -62,8 +62,8 @@ class PageRenderer:
         layouts: Optional[LayoutManager] = None,
         options: Optional[RenderOptions] = None,
     ):
-        self.cast = cast
-        self.looks = {c["name_en"].strip().lower(): c for c in cast["characters"] if (c.get("name_en") or "").strip()}
+        self.cast = with_clean_names(cast)  # a bad cast fails here, before any image call
+        self.looks = {c["name_en"].lower(): c for c in self.cast["characters"] if c["name_en"]}
         self.images = images or OpenRouterImageClient()
         self.vision = vision or VisionClient()
         self.layouts = layouts or LayoutManager()
@@ -256,7 +256,7 @@ class PageRenderer:
         rtl = self._rtl(texts + [caption, note, sfx])
         # Telling the vision model what each speaker looks like keeps tails on the right character
         speakers = [
-            f"{c['name_en']} ({c['look'][:160]})" for c in (self._character(d.get("speaker", "")) for d in dialogue)
+            f"{c['name_en']} ({c['look'][:160]})" for c in (self._character(d.get("speaker") or "") for d in dialogue)
         ]
         # With two people in the picture, name who is not speaking too: in a wide shot the planner put the tail of a
         # companion's line on the hero (2026-11-26 two-character run, panel 1).
