@@ -16,6 +16,7 @@ from book_comic.scene_requirements import scene_requirements
 from book_comic.sfx import letter_sfx, sfx_text
 from book_comic.art_check import ArtCheckError, draw_checked, request_art
 from book_comic.rejected_art import RejectedArtSaver
+from book_comic.companion_check import CompanionSheet
 from book_comic.framing import framing_block
 from book_comic.print_safe import as_print_safe, check_page, lettering_box
 from book_comic.image_prompts import NO_TEXT, panel_prompt, sheet_prompt  # noqa: F401  (NO_TEXT re-exported)
@@ -115,13 +116,16 @@ class PageRenderer:
         language = (self.cast.get("language") or "").lower()
         return language in RTL_LANGUAGES if language else any(is_rtl(t) for t in texts)
 
-    def _art(self, prompt: str, references: List[str], aspect_ratio: str, size=None, requirements=(), framing="", palette=()) -> Image.Image:
-        """palette: the palette reference, drawn from (after the other references) but never checked against."""
+    def _art(self, prompt: str, references: List[str], aspect_ratio: str, size=None, requirements=(), framing="", palette=(),
+             companion_sheet: Optional[CompanionSheet] = None) -> Image.Image:
+        """palette: the palette reference, drawn from (after the other references) but never checked against.
+        companion_sheet: the supporting character's sheet when this panel lists them, for their own check."""
         if self.options.check_art:
             return draw_checked(self.images, self.vision, prompt, references, aspect_ratio, size=size, framing=framing, draw_only=palette,
                                 requirements=requirements, props=self.cast.get("props", []), anchors=self.prop_anchors, audit=self.audit,
                                 on_reject=self.rejected.hook("panel", self.current_panel or 0), fallback=True,
-                                on_select=self.rejected.select_hook("panel", self.current_panel or 0))
+                                on_select=self.rejected.select_hook("panel", self.current_panel or 0),
+                                companion=companion_sheet)
         return request_art(self.images, prompt, [*references, *palette], aspect_ratio)
 
     def _draw_sheet(self, character: Dict, references: List[str], stage: str = "sheet") -> Image.Image:
@@ -202,8 +206,9 @@ class PageRenderer:
 
     def _draw_panel(self, panel: Dict, size: tuple, splash: bool = False) -> Image.Image:
         roles, references = [], []
+        supporting = self.supporting_sheet(panel)
         for role, url in (("photo", self.options.photo), ("sheet", self.character_sheet()),
-                          ("supporting", self.supporting_sheet(panel))):
+                          ("supporting", supporting)):
             if url:
                 roles.append(role)
                 references.append(url)
@@ -219,7 +224,8 @@ class PageRenderer:
         try:
             framing = framing_block(self.cast, panel, requirements)
             art = self._art(self._image_prompt(panel, tuple(roles), splash, size), references, closest_aspect_ratio(*size), size=size,
-                            requirements=requirements, framing=framing, palette=palette)
+                            requirements=requirements, framing=framing, palette=palette,
+                            companion_sheet=CompanionSheet(companion(self.cast)["name_en"], supporting) if supporting else None)
             for prop in art.info.get("comic_verification", {}).get("prop_checks", []):
                 if prop["visible"]:
                     self.prop_anchors.setdefault(prop["name"], prop["observed"])

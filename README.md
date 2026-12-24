@@ -283,9 +283,12 @@ panels only. A file that cannot be read draws the page without it. The pipeline 
 entry of `cast["characters"]`) a sheet of their own: drawn once from their written look, never from the photo, when
 the first panel that lists them is drawn, and reused when the file exists. It is sent (as a JPEG of at most 1536 px,
 role `supporting`, after the photo and the main character's sheet) only with panels that list them. The prompt and the
-art check bind the photo and main sheet to the main character and this sheet to the supporting one; a clearly
-different companion is a design mismatch (redrawn, and may be kept), never an identity mismatch. A sheet that cannot
-be drawn or read leaves those panels to the written look. With every option on, a panel draw carries at most five
+art check bind the photo and main sheet to the main character and this sheet to the supporting one. In each drawn
+panel that shows the companion, the art check finds them, and one more check call compares their enlarged cut-out
+with the sheet (`book_comic/companion_check.py`): face and age, build, hair and clothes, each match, different or
+unclear. A different face, hair or clothes is a design mismatch (redrawn, and may be kept), never an identity
+mismatch; build is only recorded and unclear never fails. That redraw starts from the sheet, without the rejected
+picture. A sheet that cannot be drawn or read leaves those panels to the written look. With every option on, a panel draw carries at most five
 references, and its revision six.
 
 ### Print-safe lettering and lettering boxes

@@ -105,6 +105,7 @@ def _candidates(found: Dict, requirements: Sequence[Dict]) -> Iterable[object]:
             if isinstance(check, dict) and check.get("visible") is True and check.get("matches") is False:
                 yield check.get("observed")
     if any(found.get(k) for k in CHECK_NAMES):
+        yield found.get("companion_correction")
         yield from found.get("corrections") or []
 
 

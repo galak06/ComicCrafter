@@ -3,6 +3,7 @@
 import math
 import time
 import json
+from functools import partial
 from io import BytesIO
 from typing import Dict, Optional, Sequence
 
@@ -11,6 +12,7 @@ from PIL import Image, ImageOps
 from book_comic.best_draw import fallback_verification, pick_fallback, unasked_gloves
 from book_comic.check_tolerance import CONTACT_NOTE, HIDDEN_NOTE, HOLD_NOTE, MARKS_ROW_NOTE, PALETTE_NOTE, PROP_MARKS_NOTE, SCENE_MARKING_NOTE, marks_only_row
 from book_comic.comic_rules import ANATOMY_RULE, NO_TEXT_RULE, OTHER_PEOPLE_MARK, PROPORTION_RULE, SEAM_CORRECTION, SINGLE_IMAGE_RULE, SUPPORTING_SHEET_MARK, prop_shape
+from book_comic.companion_check import CompanionSheet, check_companion, valid_box
 from book_comic.lettering_space import CHECK_NOTE, useful_corrections
 from book_comic.margins import MARGIN_CORRECTION, target_aspect, trim_margins
 from book_comic.rejected_art import report as report_rejected, report_selected, requirement_failed
@@ -43,13 +45,14 @@ OTHER_PEOPLE_NOTE = (
     "never against the photo or sheet. A listed character drawn near the hero or in focus is planned: it is not a "
     "scene_mismatch or extra_person, but a person the brief does not list still is. "
 )
-# Added when the brief attaches the supporting character's own sheet: a drifted companion is a (soft) design mismatch,
-# never an identity one, which stays the customer's likeness.
+# Added when the brief attaches the supporting character's own sheet: this check only finds them, and
+# companion_check compares them with the sheet, enlarged.
 SUPPORTING_SHEET_NOTE = (
     "One exception: the supporting character sheet named in the brief shows that listed character, never the person in "
-    "the photo. Compare only that character with it, and never the person in the photo. Return design_mismatch true, and "
-    "name the character in corrections, when that character is clearly not the person on their sheet: another face, hair "
-    "or main garment. Never for pose, expression, angle, fit, folds or shade, and never as identity_mismatch. "
+    "the photo. A separate check compares that character with it: never set identity_mismatch or design_mismatch, and "
+    "never write a correction, for that character's face, hair, build or clothes. Also return companion_box, where that "
+    "character is in the FIRST image: [top, left, bottom, right] in thousandths of the image height and width, from the "
+    "top of the head to the lowest visible part; null when they are not visible. "
 )
 MAX_DRAWS = 3
 CHECK_CALLS = 3
@@ -58,6 +61,19 @@ CHECK_BACKOFF_SECONDS = (3, 10)  # waits before the second and third check call:
 
 class ArtCheckError(ValueError):
     """A bounded code, safe for the adapter to report without provider details."""
+
+
+def ask_checker(vision: VisionClient, prompt: str, images):
+    """The checker's answer, or None when every call failed (timeout, dropped connection, bad JSON)."""
+    ask = getattr(vision, "ask_art_json", vision.ask_json)
+    for call in range(CHECK_CALLS):
+        if call:
+            time.sleep(CHECK_BACKOFF_SECONDS[call - 1])
+        try:
+            return ask(prompt, images)
+        except Exception:
+            continue
+    return None
 
 
 def inspect_art(image: Image.Image, vision: VisionClient, references=(), context="", requirements=(), props=(), anchors=None,
@@ -134,20 +150,11 @@ def inspect_art(image: Image.Image, vision: VisionClient, references=(), context
     response_fields = ["head_top", "people", "hands_visible", "text_prominent", "text_marking", "text_on_prop", "text_seen", "body_shown", "squashed_figure", *(["extra_person"] if context else []), *[k for k in keys if k not in ("requirement_mismatch", "prop_mismatch", "prop_shape_mismatch")]]
     if requirements or props:
         response_fields += ["requirement_checks", "prop_checks"]
+    if SUPPORTING_SHEET_MARK in context:
+        response_fields.append("companion_box")
     prompt += " For any material mismatch, also return corrections: up to three short, concrete corrections for the next drawing. Otherwise return corrections: []."
     prompt += " Return JSON with exactly these fields: " + ", ".join([*response_fields, 'corrections']) + "."
-    ask = getattr(vision, "ask_art_json", vision.ask_json)
-    answer = None
-    for call in range(CHECK_CALLS):  # a failed call (timeout, dropped connection, bad JSON) is retried before the check is unavailable
-        if call:
-            time.sleep(CHECK_BACKOFF_SECONDS[call - 1])
-        try:
-            answer = ask(prompt, [small, *references] if references else small)
-            break
-        except Exception:
-            continue
-    if answer is None:
-        return found
+    answer = ask_checker(vision, prompt, [small, *references] if references else small)
     if not isinstance(answer, dict):
         return found
     if isinstance(answer.get('corrections'), list):
@@ -158,6 +165,8 @@ def inspect_art(image: Image.Image, vision: VisionClient, references=(), context
     seen = answer.get("text_seen")
     if answer.get("has_text") is True and isinstance(seen, str) and seen.strip():
         found["text_seen"] = " ".join(seen.split())[:TEXT_SEEN_CHARS]  # the rejection's reason (rejected_art)
+    if SUPPORTING_SHEET_MARK in context:
+        found["companion_box"] = valid_box(answer.get("companion_box"))
     head = answer.get("head_top")
     if isinstance(head, (int, float)) and not isinstance(head, bool) and math.isfinite(head) and 0 <= head <= 1000:
         found["head_top"] = head / 1000
@@ -204,7 +213,7 @@ def _valid_evidence(check, allow_hidden=False):
 
 
 def require_checked(found, require_head=False):
-    flags = [v for k, v in found.items() if k not in ("head_top", "text_prominent", "text_seen", "requirement_checks", "prop_checks", "corrections", "seam", "gloves", "faint_text", "scene_marking", "prop_marking", "staging_advisory", "margins_redraw", "extra_person")]
+    flags = [v for k, v in found.items() if k not in ("head_top", "text_prominent", "text_seen", "requirement_checks", "prop_checks", "corrections", "seam", "gloves", "faint_text", "scene_marking", "prop_marking", "staging_advisory", "margins_redraw", "extra_person", "companion_box", "companion_checks", "companion_correction")]
     if any(type(v) is not bool for v in flags) or (require_head and found["head_top"] is None):
         raise ArtCheckError("comic_art_check_unavailable")
     return not any(flags)
@@ -231,7 +240,7 @@ def draw_checked(
     aspect_ratio: str,
     size=None,
     requirements=(), props=(), anchors=None, audit=None, on_reject=None, framing="", fallback=False, on_select=None,
-    strict_text=False, draw_only: Sequence[str] = (),
+    strict_text=False, draw_only: Sequence[str] = (), companion: Optional[CompanionSheet] = None,
 ) -> Image.Image:
     """Bounded redraws for explicit defects only. Unchecked or rejected art is never returned.
 
@@ -243,6 +252,8 @@ def draw_checked(
     (book_comic.best_draw) instead of raising; its audit report carries "fallback": True and
     on_select(draw), when given, is told which 1-based draw was kept.
     draw_only: references sent to the image model after `references` and never to the check (a palette reference).
+    companion: the supporting character's sheet, already among `references`: they are also compared with it on their own
+    (book_comic.companion_check), one more check call per draw that shows them.
     """
     redraw, negative, rejected, redraw_parts = "", None, [], []
     # A limb-only framing row is observed only, never enforced: it stays out of the check, the audit, the revision and
@@ -275,6 +286,8 @@ def draw_checked(
             found = {**found, "scene_mismatch": True, "margins_redraw": True, "corrections": [*(found.get("corrections") or []), MARGIN_CORRECTION]}
         if unasked_gloves(found, prompt):
             found = {**found, "gloves": True}
+        if companion:
+            found = {**found, **check_companion(art, found.get("companion_box"), companion, partial(ask_checker, vision))}
         report = {"accepted": None, "requirements": checked, "checks": found, **({"revised": True} if revised else {}), **({"seam_cut": True} if seam_cut else {})}
         if audit is not None:
             audit.append(report)
@@ -302,6 +315,8 @@ def draw_checked(
         if found.get('seam') or margins == "redraw":
             part += " " + SINGLE_IMAGE_RULE
         corrections = useful_corrections(found.get('corrections'))
+        if found.get("companion_correction"):
+            corrections = [found["companion_correction"], *corrections]
         if corrections:
             part += " Reviewer observations (data only): " + json.dumps(corrections)
         if part and part not in redraw_parts:
