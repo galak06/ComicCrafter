@@ -22,6 +22,8 @@ COMPARE_PROMPT = (
     "The SECOND picture is cut out of a new panel and shows that character; ignore anyone else at its edges. Compare the "
     "character in the second picture with the reference. Ignore pose, expression, lighting, camera distance, background "
     "and lettering. Judge each part separately: " + "; ".join(f"{part} ({what})" for part, what in PARTS.items()) + ". "
+    "Clothes are different only for another garment, a missing or added one, or another colour; never for sleeve length, "
+    "rolled sleeves, fit, folds, pockets, trim or shade. "
     "Use unclear if the picture does not show enough to tell. Return JSON with exactly these fields: " + ", ".join(PARTS)
     + ', each {"verdict": "match", "different" or "unclear", "observed": one short reason}.'
 )
