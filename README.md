@@ -193,7 +193,10 @@ Queue a job from Python with `generate_book_comic.delay("book.pdf", first_chapte
   top corner when the first would cover a face or another protected subject. It never floats lower; when
   both corners cover a subject, the text shape that covers least is used. No bubble or bubble tail touches
   the caption: a bubble goes where its tail misses it. A caption in the corner read second keeps the band
-  above its bottom free of bubbles, so the caption is read first. An optional
+  above its bottom free of bubbles, so the caption is read first. A bubble goes on its speaker's side:
+  nearer to their mouth than to anyone else's, off every face, and off bodies while there is room. The
+  planner gets every listed character's full look and says who is who (`"people"`, in the same one vision
+  call), so a line points at the person the script names. An optional
   `note` is drawn in the last-read bottom corner.
 - **Sound effects**: a panel's optional `sfx` (one short line, Hebrew or English) is lettered by the engine
   after the art check and after the caption, bubbles and note: Rubik Black, white with a black outline,

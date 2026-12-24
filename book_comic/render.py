@@ -254,24 +254,16 @@ class PageRenderer:
         texts = [d["text"] for d in dialogue]
         kinds = [d.get("bubble") or "speech" for d in dialogue]
         rtl = self._rtl(texts + [caption, note, sfx])
-        # Telling the vision model what each speaker looks like keeps tails on the right character
-        speakers = [
-            f"{c['name_en']} ({c['look'][:160]})" for c in (self._character(d.get("speaker") or "") for d in dialogue)
-        ]
-        # With two people in the picture, name who is not speaking too: in a wide shot the planner put the tail of a
-        # companion's line on the hero (2026-11-26 two-character run, panel 1).
-        visible = [self._character(n) for n in panel.get("characters") or []]
-        if len(visible) > 1:
-            speakers = [
-                s + "".join(f", not {o['name_en']} ({o['look'][:60]})" for o in visible
-                            if o["name_en"].lower() != (d.get("speaker") or "").strip().lower())
-                for s, d in zip(speakers, dialogue)
-            ]
+        # The planner gets everyone's whole look and says who is who, so tails land on the right character.
+        speakers = [self._character(d.get("speaker") or "")["name_en"] for d in dialogue]
+        cast = map(self._character, [*(panel.get("characters") or []), *speakers])
+        people = {c["name_en"]: c["look"] for c in cast if c["look"]}
         reserved = [note_corner(rtl)] if note else []
         font = self.options.font_path
         for precise in (False, True):
             plan = plan_bubbles(image, list(zip(speakers, texts)), bool(caption), rtl,
-                                vision=self.vision, reserved_corners=reserved, precise=precise, **({"sfx": sfx} if sfx else {}))
+                                vision=self.vision, reserved_corners=reserved, precise=precise, people=people,
+                                **({"sfx": sfx} if sfx else {}))
             if plan is None or not plan.protected_checked:
                 self.lettering_checks.add('lettering_plan')
                 continue
