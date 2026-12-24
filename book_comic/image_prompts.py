@@ -6,7 +6,7 @@ None of the lettering (captions, dialogue, titles) is ever sent to the image mod
 from typing import Dict, Optional, Sequence, Tuple
 
 from book_comic.scene_requirements import scene_requirements
-from book_comic.comic_rules import (ANATOMY_RULE, NO_TEXT_RULE, OUTFIT_LOCK, PANEL_RULES, SINGLE_IMAGE_RULE, bare_hands, cover_scene,
+from book_comic.comic_rules import (ANATOMY_RULE, NO_TEXT_RULE, companion, OUTFIT_LOCK, PANEL_RULES, SINGLE_IMAGE_RULE, bare_hands, cover_scene,
                                     crowd_rule, other_people_rule, props_rule)
 from book_comic.framing import detail_framing, framing_block
 from book_comic.lettering_space import lettering_space
@@ -67,9 +67,11 @@ def describe_references(roles: Sequence[str]) -> str:
     # earlier pictures is said only when a real one (STORY_ROLES) is attached too. Without one it is always said, as before.
     earlier = "" if "palette" in roles and not any(role in STORY_ROLES for role in roles) else EARLIER_PICTURES
     named = "; ".join(f"reference image {i} is {REFERENCE_ROLES[role]}" for i, role in enumerate(roles, 1))
+    # With both sheets attached, "the character sheet" would also read as the companion's: say it is the main character's.
+    sheet = "the main character's sheet" if "supporting" in roles and "sheet" in roles else "the character sheet"
     return (
         f"Attached references: {named}. "
-        "Reference priority: the photo establishes likeness; the character sheet fixes the illustrated face, "
+        f"Reference priority: the photo establishes likeness; {sheet} fixes the illustrated face, "
         "age cues, head-to-body proportions, hair, facial hair and exact garment construction. "
         "The specified age group controls depicted age; explicit appearance details override photo hair or accessories. "
         "Use the photo for unspecified details and retain recognizable facial identity within that age group. "
@@ -135,8 +137,8 @@ def panel_prompt(cast: Dict, panel: Dict, people: str, roles: Sequence[str] = ()
         hands = hands.replace("Hands:", f"{hero}'s hands:", 1)
     calm_area = SPLASH if splash else lettering_space(panel, requirements)
     kind = "One full-page, full-bleed comic illustration" if splash else "One full-bleed comic illustration"
-    supporting_name = (cast["characters"][1].get("name_en") or "") if "supporting" in roles else ""
-    supporting = (supporting_name, roles.index("supporting") + 1) if supporting_name else None
+    named = (companion(cast) or {}).get("name_en") or ""
+    supporting = (named, roles.index("supporting") + 1) if "supporting" in roles and named else None
     people_rule = other_people_rule(hero, others, supporting)
     previous = ""
     if "previous" in roles:

@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 from PIL import Image, ImageOps, ImageDraw
 from PIL.PngImagePlugin import PngInfo
 
-from book_comic.comic_rules import establishing_shot
+from book_comic.comic_rules import companion, establishing_shot
 from book_comic.scene_requirements import scene_requirements
 from book_comic.sfx import letter_sfx, sfx_text
 from book_comic.art_check import ArtCheckError, draw_checked, request_art
@@ -63,7 +63,7 @@ class PageRenderer:
         options: Optional[RenderOptions] = None,
     ):
         self.cast = cast
-        self.looks = {c["name_en"].lower(): c for c in cast["characters"]}
+        self.looks = {c["name_en"].strip().lower(): c for c in cast["characters"] if (c.get("name_en") or "").strip()}
         self.images = images or OpenRouterImageClient()
         self.vision = vision or VisionClient()
         self.layouts = layouts or LayoutManager()
@@ -167,24 +167,32 @@ class PageRenderer:
         return self._sheet
 
     def supporting_sheet(self, panel: Dict) -> Optional[str]:
-        """Reference URL of the supporting character's sheet for a panel that lists them, drawn on first use when
-        options.supporting_sheet_path is set. None: the panel does without them, or draws them from their written look.
-        Never raises: a comic is not lost over this sheet, and a failed one is not tried again by this renderer."""
-        path, characters = self.options.supporting_sheet_path, self.cast["characters"]
+        """Reference URL of the supporting character's sheet, for a panel that lists them. None: the panel does
+        without it (no path, no companion name, or they are not in the panel)."""
+        name = ((companion(self.cast) or {}).get("name_en") or "").strip().lower()
         listed = [n.strip().lower() for n in panel.get("characters") or []]
-        if not path or len(characters) < 2 or characters[1]["name_en"].strip().lower() not in listed:
+        if not self.options.supporting_sheet_path or not name or name not in listed:
             return None
+        return self._companion_sheet_url()
+
+    def _companion_sheet_url(self) -> Optional[str]:
+        """The companion's sheet, drawn or read once per renderer. Never raises: a comic is not lost over this sheet,
+        and a failed one is not tried again; the panels then draw the companion from the written look."""
         if not self._supporting_tried:
             self._supporting_tried = True
             try:
-                self._ensure_sheet_file(path, characters[1], [], "supporting_sheet")
-                with Image.open(path) as sheet:
-                    # JPEG at reference size, not the main sheet's PNG: this sheet is one more image in every panel
-                    # that lists the companion, so it stays small.
-                    self._supporting = data_url(sheet)
+                self._supporting = self._read_companion_sheet()
             except Exception as e:
                 logger.warning(f"Supporting character sheet failed; drawing them from the written look: {type(e).__name__}")
         return self._supporting
+
+    def _read_companion_sheet(self) -> str:
+        path = self.options.supporting_sheet_path
+        self._ensure_sheet_file(path, companion(self.cast), [], "supporting_sheet")
+        with Image.open(path) as sheet:
+            # JPEG at reference size, not the main sheet's PNG: this sheet is one more image in every panel that
+            # lists the companion, so it stays small.
+            return data_url(sheet)
 
     def _image_prompt(self, panel: Dict, roles: tuple = (), splash: bool = False, size: Optional[tuple] = None) -> str:
         people = "; ".join(

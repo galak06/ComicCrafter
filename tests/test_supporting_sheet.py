@@ -4,6 +4,7 @@ from PIL import Image
 
 from book_comic.art_check import SUPPORTING_SHEET_NOTE
 from book_comic.comic_rules import SUPPORTING_SHEET_MARK, other_people_rule
+from book_comic.image_prompts import describe_references
 from book_comic.render import PageRenderer, RenderOptions
 from conftest import FakeImages, FakeVision
 from layout.panel_layout import LayoutManager
@@ -132,3 +133,36 @@ def test_the_sheet_line_needs_the_companion_in_the_panel():
 
 def test_no_other_characters_means_no_rule():
     assert other_people_rule('Hero', [], ('Maya', 3)) == ''
+
+
+def test_a_companion_without_an_english_name_does_not_fail_the_page(tmp_path):
+    cast = {**CAST, 'characters': [CAST['characters'][0], {'name': 'מאיה', 'look': 'red raincoat'}]}
+    path = tmp_path / 'supporting.png'
+    render(tmp_path, [BOTH], cast=cast, supporting_sheet_path=path)
+    assert not path.exists()
+
+
+def test_a_stray_space_in_the_companion_name_keeps_the_written_look_in_the_panel(tmp_path):
+    cast = {**CAST, 'characters': [CAST['characters'][0], {**CAST['characters'][1], 'name_en': 'Maya '}]}
+    calls, _ = render(tmp_path, [BOTH], cast=cast)
+    assert any('red raincoat, curly grey hair' in c['prompt'] for c in calls)
+
+
+def test_the_prompt_names_the_main_sheet_only_when_a_companion_sheet_is_attached():
+    assert 'the character sheet fixes' in describe_references(['photo', 'sheet'])
+    assert "the main character's sheet fixes" in describe_references(['photo', 'sheet', 'supporting'])
+
+
+@pytest.mark.parametrize('panel', [
+    {**ALONE, 'dialogue': [{'text': 'שלום'}]},
+    {**ALONE, 'characters': ['Hero', ' ']},
+], ids=['no speaker', 'blank character'])
+def test_a_companion_without_an_english_name_is_never_looked_up_by_a_blank_name(tmp_path, panel):
+    cast = {**CAST, 'characters': [CAST['characters'][0], {'name': 'מאיה', 'look': 'red raincoat'}]}
+    bubble = {'lines': [{'mouth': [500, 300], 'bubble': [300, 60]}], 'protected': []}
+    calls, _ = render(tmp_path, [panel], answer=lambda p, i: {**CLEAN, **bubble}, cast=cast)
+    assert all('red raincoat' not in c['prompt'] for c in calls)
+
+
+def test_the_prompt_does_not_name_a_main_sheet_that_is_not_attached():
+    assert "the main character's sheet" not in describe_references(['photo', 'supporting'])

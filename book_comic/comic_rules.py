@@ -94,6 +94,12 @@ OTHER_PEOPLE_MARK = "The photo and character sheet show"
 SUPPORTING_SHEET_MARK = "is the supporting character sheet of"
 
 
+def companion(cast: Dict) -> Optional[Dict]:
+    """The supporting character: the cast's second listed character (None for a cast of one)."""
+    characters = cast.get("characters") or []
+    return characters[1] if len(characters) > 1 else None
+
+
 def other_people_rule(hero: str, others, supporting: Optional[tuple] = None) -> str:
     """The reference binding for a panel that shows other listed characters ("" for the hero alone).
 
