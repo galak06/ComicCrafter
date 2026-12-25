@@ -178,8 +178,8 @@ def test_stray_spaces_in_the_cast_names_never_set_a_character_against_themselves
     cast = named('Hero ', 'Maya ')
     panel = {**BOTH, 'dialogue': [{'speaker': 'Maya', 'text': 'שלום'}]}
     calls, vision = render(tmp_path, [panel], answer=lambda p, i: {**CLEAN, **BUBBLE}, cast=cast)
-    planner = next(p for p in vision.prompts if ', not Hero' in p)
-    assert 'not Maya' not in planner
+    planner = next(p for p in vision.prompts if '1. Maya: ' in p)
+    assert planner.count('\n- Maya: ') == 1 and planner.count('\n- Hero: ') == 1  # one entry each, spaces or not
     assert 'Draw Maya only from the written description' in calls[0]['prompt']  # never "Draw Hero and Maya"
     assert cast == named('Hero ', 'Maya ')  # the caller's cast is not changed
 

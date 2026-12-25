@@ -10,7 +10,7 @@ from layout.bubble_planner import BubblePlan
 from layout.captions import caption_corner, draw_caption, place_caption  # noqa: F401  (draw_caption re-exported)
 from layout.lettering import (  # noqa: F401  (re-exported for existing callers)
     CAPTION_FILL, FONT_CANDIDATES, HEBREW_CHARS, HEBREW_FONT_CANDIDATES, INK, PAPER, Bounds, Rect, _font, _hits, _wrap,
-    is_rtl, polygon_hits_rect,
+    is_rtl, overlap_area, polygon_hits_rect,
 )
 from utils import get_logger
 
@@ -63,6 +63,18 @@ def head_box(speaker: Tuple[float, float], size: Tuple[int, int]) -> Rect:
     return (int(sx - 0.07 * w), int(sy - 0.16 * h), int(0.14 * w), int(0.26 * h))
 
 
+def body_box(mouth: Tuple[float, float], size: Tuple[int, int]) -> Rect:
+    """Rough rectangle of a person's body: from below their mouth to the panel's bottom edge."""
+    w, h = size
+    top = int((mouth[1] + 0.1) * h)
+    return (int((mouth[0] - 0.08) * w), top, int(0.16 * w), max(0, h - top))
+
+
+def _reads_as_another(center: Tuple[float, float], speaker: Tuple[float, float], others: Sequence[Tuple[float, float]]) -> bool:
+    """Whether a bubble here belongs to someone else in the reader's eye: another mouth is as near as the speaker's."""
+    return any(math.dist(center, other) <= math.dist(center, speaker) for other in others)
+
+
 def _choose_position(
     size: Tuple[int, int],
     bubble: Tuple[int, int],
@@ -72,10 +84,13 @@ def _choose_position(
     blocked: Optional[Callable[[int, int], bool]] = None,
     safe: Optional[Bounds] = None,
     pad: Tuple[int, int] = (0, 0),
+    bodies: Sequence[Rect] = (),
 ) -> Tuple[int, int]:
     """Top-left corner for a bubble: free of obstacles, near the desired spot, preferably above the speaker.
 
-    blocked(x0, y0) rules a spot out for another reason (its tail would cross the caption or leave the safe box).
+    blocked(x0, y0) rules a spot out for another reason (its tail would cross the caption or leave the safe box, or
+    the bubble would read as another person's).
+    bodies: areas to avoid while there is room elsewhere (the people below their faces).
     safe: (left, top, right, bottom) the bubble's box, grown by pad (x, y) for the ink past it (outline, notes),
     must stay inside: the print-safe box in the panel's px. None searches the whole panel, 5 px in from its edge."""
     w, h = size
@@ -96,6 +111,7 @@ def _choose_position(
             if speaker:
                 score += 0.5 * math.hypot(cx - speaker[0], cy - speaker[1])
                 score += 0.3 * h if cy > speaker[1] else 0  # bubbles read best above the speaker
+            score += h * sum(overlap_area((x0, y0, bw, bh), body) for body in bodies) / (bw * bh)
             if score < best_score:
                 best, best_score = (x0, y0), score
     if best is None or bw > w - 10 or bh > h - 10 or x_hi < x_lo or y_hi < y_lo:
@@ -127,6 +143,8 @@ def draw_speech_bubble(
     tail_clear: Sequence[Rect] = (),
     safe: Optional[Bounds] = None,
     report: Optional[List] = None,
+    others: Sequence[Tuple[float, float]] = (),
+    keep_side: bool = False,
 ) -> None:
     """Draw a bubble of the given kind near center with a tail toward the speaker.
 
@@ -146,6 +164,10 @@ def draw_speech_bubble(
             like one crossing the caption. No spot raises comic_lettering_no_space; ink found outside it after
             drawing raises comic_lettering_overflow (the caller tries another shape, then the page is redrawn)
         report: When given, gets ("balloon", the box of every pixel the bubble changed)
+        others: Mouths of the other people in the picture, normalized 0-1: the bubble goes nearer to the speaker's
+            mouth than to any of these, and off everyone's body while there is room
+        keep_side: With no spot on the speaker's side, raise comic_lettering_no_space (the caller tries another
+            shape) instead of settling for one nearer to someone else
     """
     kind = shapes.bubble_kind(kind)
     w, h = image.size
@@ -180,15 +202,31 @@ def draw_speech_bubble(
                 return True
         return any(polygon_hits_rect(area, box, gap) for box in tail_clear)
 
-    spot = ((w, h), (bw, bh), (center[0] * w, center[1] * h), target, placed)
+    other_mouths = [(x * w, y * h) for x, y in others]
+
+    def misleads(x0: int, y0: int) -> bool:
+        return _reads_as_another((x0 + bw / 2, y0 + bh / 2), target, other_mouths) or tail_crosses(x0, y0)
+
+    desired = (center[0] * w, center[1] * h)
+    if target and _reads_as_another(desired, target, other_mouths):
+        desired = target  # the planned spot is on someone else's side: look around the speaker instead
+
+    # Each rule is given up only when no spot satisfies it: first whose side the bubble is on, then the tail itself
+    # (the caption keeps its corner). Each attempt is (what rules a spot out, whether the bubble keeps its tail).
     constrained = bool(target and (tail_clear or safe is not None))
-    try:
-        x0, y0 = _choose_position(*spot, tail_crosses if constrained else None, safe, pad)
-    except ValueError:
-        if not constrained:
-            raise
-        x0, y0 = _choose_position(*spot, None, safe, pad)  # the caption keeps its corner; the bubble gives up its tail
-        target = None
+    attempts = [(misleads, True)] if target and other_mouths else []
+    attempts += [(tail_crosses, True), (None, False)] if constrained else [(None, True)]
+    # Only once the planner knows who is who; without that a bubble goes where it always did.
+    bodies = [body_box(mouth, image.size) for mouth in (speaker, *others) if mouth] if others else []
+    for blocked, keeps_tail in attempts:
+        try:
+            x0, y0 = _choose_position((w, h), (bw, bh), desired, target, placed, blocked, safe, pad, bodies)
+        except ValueError:
+            if blocked is None or (keep_side and blocked is misleads):
+                raise
+        else:
+            target = target if keeps_tail else None
+            break
     before = image.copy() if (report is not None or safe is not None) else None
     placed.append((x0, y0, bw, bh))
     cx, cy = x0 + bw / 2, y0 + bh / 2
@@ -228,9 +266,10 @@ def draw_speech_bubble(
 
 
 def _subjects(plan: BubblePlan, size: Tuple[int, int]) -> List[Rect]:
-    """Every visible speaker's head and every protected subject: kept clear of all lettering."""
+    """Every known person's head and every protected subject: kept clear of all lettering."""
     w, h = size
-    return [head_box(s, size) for s in plan.speakers if s] + [
+    mouths = dict.fromkeys([s for s in plan.speakers if s] + [mouth for line in plan.others for mouth in line])
+    return [head_box(mouth, size) for mouth in mouths] + [
         (int(x * w), int(y * h), int(bw * w), int(bh * h)) for x, y, bw, bh in plan.protected]
 
 
@@ -248,6 +287,7 @@ def _render_dialogue_once(
     type_height: Optional[int] = None,
     safe: Optional[Bounds] = None,
     report: Optional[List] = None,
+    keep_side: bool = False,
 ) -> Image.Image:
     """Return a copy of the panel with its caption and bubbles drawn.
 
@@ -275,9 +315,9 @@ def _render_dialogue_once(
             x, y, bw, bh = captions[-1]
             report.append(("caption", (x, y, bw + 1, bh + 1)))  # the outline is inked on both edges
     kinds = list(kinds or []) + ["speech"] * (len(dialogue) - len(kinds or []))
-    for text, center, speaker, kind in zip(dialogue, plan.bubbles, plan.speakers, kinds):
+    for i, (text, center, speaker, kind) in enumerate(zip(dialogue, plan.bubbles, plan.speakers, kinds)):
         draw_speech_bubble(panel, text, center, speaker, placed, kind, font_path, wrap_share, type_height,
-                           captions, safe, report)
+                           captions, safe, report, plan.others_for(i), keep_side)
 
     logger.debug(f"Drew {len(dialogue)} bubbles{' and a caption' if caption else ''}")
     return panel
@@ -311,17 +351,21 @@ def render_dialogue(image, dialogue, caption, plan, kinds=None, rtl=None, font_p
     is never drawn: the next is tried, and with none left comic_lettering_no_space is raised (the page is redrawn).
     report: when given, gets (kind, (x, y, w, h)) for the caption and each bubble of the shape that was drawn.
     """
-    shapes = SHAPES
+    shapes = preferred = SHAPES
     if caption:
         direction = any(is_rtl(t) for t in list(dialogue) + [caption]) if rtl is None else rtl
         heads = _subjects(plan, image.size)
-        shapes = sorted(SHAPES, key=lambda shape: _caption_cover(  # stable: equal cover keeps the order above
-            image, caption, heads, direction, font_path, shape[1], type_height, safe))
-    for wrap_share, caption_width in shapes:
+        cover = {shape: _caption_cover(image, caption, heads, direction, font_path, shape[1], type_height, safe)
+                 for shape in SHAPES}
+        shapes = sorted(SHAPES, key=cover.get)  # stable: equal cover keeps the order above
+        preferred = [shape for shape in shapes if cover[shape] == cover[shapes[0]]]
+    # Every bubble on its own speaker's side, in any shape that costs the caption nothing; then the best that fits.
+    attempts = [(shape, True) for shape in preferred if any(plan.others)] + [(shape, False) for shape in shapes]
+    for (wrap_share, caption_width), keep_side in attempts:
         drawn = [] if report is not None else None
         try:
             lettered = _render_dialogue_once(image, dialogue, caption, plan, kinds, rtl, font_path,
-                                             reserved, wrap_share, caption_width, type_height, safe, drawn)
+                                             reserved, wrap_share, caption_width, type_height, safe, drawn, keep_side)
             if report is not None:
                 report.extend(drawn)
             return lettered

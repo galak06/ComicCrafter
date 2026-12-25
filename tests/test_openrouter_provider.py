@@ -37,7 +37,7 @@ def test_pin_is_google_only_for_google_models():
 def test_image_requests_are_locked_to_google(posts):
     openrouter_image_client.OpenRouterImageClient(api_key="k").generate_image("a cat", aspect_ratio="3:4")
     openrouter_image_client.OpenRouterImageClient(api_key="k", model="google/gemini-3.1-flash-image").generate_image("a cat")
-    assert [p["model"] for p in posts] == ["google/gemini-3.1-flash-lite-image", "google/gemini-3.1-flash-image"]
+    assert [p["model"] for p in posts] == ["google/gemini-nano-banana-3", "google/gemini-3.1-flash-image"]
     assert all(p["provider"] == GOOGLE for p in posts)
 
 

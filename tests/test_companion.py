@@ -89,7 +89,8 @@ def test_bubble_planner_is_told_who_is_not_speaking(tmp_path):
     renderer = PageRenderer(CAST, FakeImages([Image.new('RGB', (64, 64), 'white')]), vision,
                             LayoutManager(page_width=400, page_height=600, margin=10, gutter=10), RenderOptions())
     renderer.render_page([panel] * 3, tmp_path / 'page_02.png')
-    assert 'Maya (red raincoat' in vision.prompts[0] and ', not Hero (teal blazer' in vision.prompts[0]
+    assert '1. Maya: "Hi"' in vision.prompts[0]
+    assert '- Maya: red raincoat' in vision.prompts[0] and '- Hero: teal blazer' in vision.prompts[0]
 
 
 def test_establishing_shot_ignores_the_two_person_direction():

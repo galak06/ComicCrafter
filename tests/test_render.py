@@ -31,7 +31,7 @@ def test_an_old_script_renders_with_the_defaults(tmp_path):
     assert Image.open(path).size == (400, 600)
     assert len(images.calls) == 3 and all(c["references"] == [] for c in images.calls)  # one plain call per panel
     assert "small brass hurricane lantern" in images.calls[0]["prompt"] and "180-degree rule" in images.calls[0]["prompt"]
-    assert "Omer (green cap)" in vision.prompts[0]  # the speaker's own look, not the first character's
+    assert '1. Omer: "Hi"' in vision.prompts[0] and "- Omer: green cap" in vision.prompts[0]  # the speaker's own look
     assert sorted(p.name for p in tmp_path.glob("art_*")) == [f"art_page_01_{n}.png" for n in (1, 2, 3)]
 
 
